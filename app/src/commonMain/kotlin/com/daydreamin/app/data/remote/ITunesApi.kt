@@ -11,7 +11,7 @@ interface ITunesApi {
         @Query("term") term: String,
         @Query("media") media: String = "music",
         @Query("limit") limit: Int = 25,
-        @Query("country") country: String = "IN",
+        @Query("country") country: String,
     ): ItunesSearchResponse
 
     /** The iTunes Store's paid-download chart — only a fallback now; see [AppleChartsApi]. */

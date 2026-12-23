@@ -50,6 +50,10 @@ data class ResolvedStream(
     val track: YtTrack? = null,
 )
 
+/** Whole words only: "Alive" isn't a live version, and "Discover" isn't a cover. */
+private fun isAnotherVersion(title: String): Boolean = title.lowercase().let { t -> BAD_WORDS.containsMatchIn(t) }
+private val BAD_WORDS by lazy { Regex(BAD_KEYWORDS.joinToString("|", "(?<![\\p{L}\\p{N}])(", ")(?![\\p{L}\\p{N}])") { Regex.escape(it) }) }
+
 private val BAD_KEYWORDS = listOf(
     "remix", "cover", "karaoke", "instrumental", "tribute", "mashup", "lofi", "lo-fi",
     "slowed", "reverb", "sped up", "nightcore", "parody", "bootleg", "live", "concert",
@@ -72,7 +76,8 @@ object YouTubeExtractorService {
 
     private val service get() = ServiceList.YouTube
 
-    private data class CacheEntry(val stream: ResolvedStream, val atMs: Long)
+    /** [whole]: its link has been seen to reach the end of the song — see [WholeStreams]. */
+    private data class CacheEntry(val stream: ResolvedStream, val atMs: Long, val whole: Boolean = false)
     private val cache = ConcurrentHashMap<String, CacheEntry>()
     private val inFlight = ConcurrentHashMap<String, Deferred<ResolvedStream>>()
 
@@ -203,12 +208,70 @@ object YouTubeExtractorService {
         }
         try {
             val result = deferred.await()
-            cache[videoId] = CacheEntry(result, System.currentTimeMillis())
+            // (Not over a link that's already been checked, should one have landed meanwhile.)
+            cache.compute(videoId) { _, now -> if (now?.whole == true && now.stream.streamUrl != result.streamUrl && now.atMs > System.currentTimeMillis() - 60_000) now else CacheEntry(result, System.currentTimeMillis()) }
+            backgroundScope.launch { wholeStream(videoId, result) }
             return result
         } finally {
             inFlight.remove(videoId, deferred)
         }
     }
+
+    // ---- links that stop partway
+
+    /** Links given out, and the video each is for, so a player holding only the link can ask for a better one. */
+    private val issued = object : LinkedHashMap<String, String>(64, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, String>?) = size > 400
+    }
+    private val checking = ConcurrentHashMap<String, Deferred<ResolvedStream?>>()
+
+    /**
+     * YouTube often answers with a link that serves only about the first minute of a song and refuses
+     * the rest (HTTP 403); asking again usually gives one that serves all of it. So every link is
+     * checked in the background as soon as it's handed out (by asking for its last bytes), and one
+     * that stops short is replaced here before playback gets that far. Null when none could be had.
+     */
+    private suspend fun wholeStream(videoId: String, first: ResolvedStream?): ResolvedStream? {
+        cache[videoId]?.takeIf { it.whole && it.stream.streamUrl != first?.streamUrl }?.let { return it.stream }
+        val deferred = checking.computeIfAbsent(videoId) {
+            backgroundScope.async {
+                var candidate = first
+                for (attempt in 0 until LINK_ATTEMPTS) {
+                    val stream = candidate ?: runCatching { extractStream(videoId) }.getOrNull()
+                    candidate = null
+                    if (stream != null && reachesEnd(stream.streamUrl)) {
+                        cache[videoId] = CacheEntry(stream, System.currentTimeMillis(), whole = true)
+                        if (attempt > 0) Log.d("YtExtract", "$videoId: found a link to the whole song on try ${attempt + 1}")
+                        return@async stream
+                    }
+                }
+                Log.w("YtExtract", "$videoId: every link stopped short")
+                null
+            }
+        }
+        return try { deferred.await() } finally { checking.remove(videoId, deferred) }
+    }
+
+    private fun reachesEnd(url: String): Boolean {
+        val size = Regex("[?&]clen=(\\d+)").find(url)?.groupValues?.get(1)?.toLongOrNull() ?: return true
+        val request = okhttp3.Request.Builder().url(url).header("Range", "bytes=${size - 2}-${size - 1}").header("User-Agent", USER_AGENT).build()
+        // A connection problem says nothing about the link: only a refusal does.
+        return runCatching { com.daydreamin.app.data.remote.NetworkModule.http.newBuilder().callTimeout(8, java.util.concurrent.TimeUnit.SECONDS).build().newCall(request).execute().use { it.code != 403 && it.code != 410 } }.getOrDefault(true)
+    }
+
+    /**
+     * [refused] answered 403 or 410: a link to exactly the same audio file that does work, so whoever is
+     * reading it can carry on from the same byte. Null if there isn't one. Blocks; never call it on the main thread.
+     */
+    fun replacementFor(refused: String): String? {
+        val videoId = synchronized(issued) { issued[refused] } ?: return null
+        val fresh = kotlinx.coroutines.runBlocking { kotlinx.coroutines.withTimeoutOrNull(25_000) { wholeStream(videoId, cache[videoId]?.stream?.takeIf { it.streamUrl != refused }) } } ?: return null
+        fun part(url: String, name: String) = Regex("[?&]$name=([^&]+)").find(url)?.groupValues?.get(1)
+        val same = part(refused, "itag") == part(fresh.streamUrl, "itag") && part(refused, "clen") == part(fresh.streamUrl, "clen")
+        return fresh.streamUrl.takeIf { same && it != refused }
+    }
+
+    private const val LINK_ATTEMPTS = 6
 
     /** Fire-and-forget: re-extracts [videoId] and updates the cache entry, without making the
      *  caller that triggered this (still holding a perfectly valid, not-yet-expired URL) wait
@@ -221,7 +284,7 @@ object YouTubeExtractorService {
                 val deferred = inFlight.computeIfAbsent(videoId) { backgroundScope.async { extractStream(videoId) } }
                 val result = runCatching { deferred.await() }
                 inFlight.remove(videoId, deferred)
-                result.onSuccess { cache[videoId] = CacheEntry(it, System.currentTimeMillis()) }
+                result.onSuccess { cache[videoId] = CacheEntry(it, System.currentTimeMillis()); wholeStream(videoId, it) }
                     .onFailure { Log.w("YtExtract", "background refresh failed for $videoId: ${it.message}") }
             } finally {
                 refreshing.remove(videoId)
@@ -289,6 +352,7 @@ object YouTubeExtractorService {
                 .mapNotNull { it.toYtTrack() }
                 .cleanForRecommendation(seedTitle = info.name)
 
+            synchronized(issued) { issued[audio.content!!] = videoId }
             return ResolvedStream(
                 videoId = videoId,
                 streamUrl = audio.content!!,
@@ -309,47 +373,57 @@ object YouTubeExtractorService {
             .getOrDefault(emptyList())
     }
 
+    /** Search results, and the spelling YouTube would have used if it thinks yours was off. */
+    class Found(val tracks: List<YtTrack>, val correction: String?)
+
+    /** YouTube Music's songs for [query]. Unlike [search], a failure throws rather than looking like "nothing found". */
+    suspend fun searchSongs(query: String): Found = withContext(Dispatchers.IO) {
+        if (System.currentTimeMillis() < musicRestsUntil) throw java.io.IOException("YouTube Music isn't answering right now")
+        try {
+            find(query, YoutubeSearchQueryHandlerFactory.MUSIC_SONGS).also { musicRestsUntil = 0 }
+        } catch (e: Exception) {
+            // Refused (a web page instead of an answer, or "too many requests"): asking again at once
+            // only makes that last longer, so searches do without it for a minute.
+            if (e is org.schabi.newpipe.extractor.exceptions.ExtractionException) musicRestsUntil = System.currentTimeMillis() + 60_000
+            throw e
+        }
+    }
+    @Volatile private var musicRestsUntil = 0L
+
     /**
-     * General (non-Music-filtered) YouTube search — used as a second net for lyric-fragment
-     * queries. YT Music's MUSIC_SONGS catalog is scoped to song titles/artists, so an arbitrary
-     * mid-song line often isn't findable there at all; regular YouTube search indexes video
-     * titles and descriptions far more broadly (official lyric videos, captioned uploads, fan
-     * edits quoting the line), which is what actually finds the song. Obvious non-song lengths
-     * (shorts, full concerts/albums) are filtered out since there's no music-catalog scoping here.
+     * Every video YouTube has for [query]: songs outside the official catalog, videos titled with a
+     * line of lyrics, and how many people watched each, which is what tells a hit from a namesake.
      */
-    suspend fun searchBroad(query: String, limit: Int = 15): List<YtTrack> = withContext(Dispatchers.IO) {
-        runCatching {
-            rawSearch(query, musicFilter = false)
-                .filter { it.duration in 30..900 }
-                .take(limit)
-                .mapNotNull { it.toYtTrack() }
-        }.onFailure { Log.e("YtExtract", "searchBroad($query) failed", it) }
-            .getOrDefault(emptyList())
+    suspend fun searchVideos(query: String): Found = withContext(Dispatchers.IO) { find(query, YoutubeSearchQueryHandlerFactory.VIDEOS) }
+
+    private fun find(query: String, filter: String): Found {
+        val extractor = service.getSearchExtractor(service.searchQHFactory.fromQuery(query, listOf(filter), ""))
+        extractor.fetchPage()
+        val tracks = extractor.initialPage.items.filterIsInstance<StreamInfoItem>().filterNot { it.isShortFormContent }.mapNotNull { it.toYtTrack() }
+        return Found(tracks, runCatching { extractor.searchSuggestion }.getOrNull()?.takeIf { it.isNotBlank() })
     }
 
-    /** Real YouTube Music playlist search (the "Playlists" tab) — actual curated/user playlists, not derived from song results. */
-    suspend fun searchPlaylists(query: String, limit: Int = 15): List<YtPlaylist> = withContext(Dispatchers.IO) {
-        runCatching {
-            val handler = service.searchQHFactory.fromQuery(query, listOf(YoutubeSearchQueryHandlerFactory.MUSIC_PLAYLISTS), "")
-            val extractor = service.getSearchExtractor(handler)
+    /** Playlists for the search's Playlists tab. Throws if they couldn't be looked up. */
+    suspend fun searchPlaylists(query: String, limit: Int = 20): List<YtPlaylist> = findPlaylists(query).take(limit)
+
+    /** YouTube Music's playlists, or YouTube's own when that's not answering. */
+    suspend fun findPlaylists(query: String): List<YtPlaylist> = withContext(Dispatchers.IO) {
+        fun ask(filter: String): List<YtPlaylist> {
+            val extractor = service.getSearchExtractor(service.searchQHFactory.fromQuery(query, listOf(filter), ""))
             extractor.fetchPage()
-            extractor.initialPage.items
-                .filterIsInstance<PlaylistInfoItem>()
-                .take(limit)
-                .map {
-                    YtPlaylist(
-                        url = it.url,
-                        title = it.name,
-                        author = it.uploaderName ?: "YouTube Music",
-                        thumbnail = it.thumbnails.firstOrNull()?.url.orEmpty(),
-                        trackCount = it.streamCount,
-                    )
-                }
-        }.onFailure { Log.e("YtExtract", "searchPlaylists($query) failed", it) }
-            .getOrDefault(emptyList())
+            return extractor.initialPage.items.filterIsInstance<PlaylistInfoItem>().map {
+                YtPlaylist(url = it.url, title = it.name, author = it.uploaderName ?: "YouTube", thumbnail = it.thumbnails.lastOrNull()?.url.orEmpty(), trackCount = it.streamCount)
+            }
+        }
+        val all = backgroundScope.async { runCatching { ask(YoutubeSearchQueryHandlerFactory.PLAYLISTS) } }
+        val music: Deferred<List<YtPlaylist>>? = if (System.currentTimeMillis() < musicRestsUntil) null else backgroundScope.async {
+            runCatching { ask(YoutubeSearchQueryHandlerFactory.MUSIC_PLAYLISTS) }
+                .onFailure { if (it is org.schabi.newpipe.extractor.exceptions.ExtractionException) musicRestsUntil = System.currentTimeMillis() + 60_000 }.getOrDefault(emptyList())
+        }
+        val official: List<YtPlaylist> = if (music == null) emptyList() else kotlinx.coroutines.withTimeoutOrNull(2_000) { music.await() }.orEmpty()
+        official.ifEmpty { all.await().getOrThrow() }
     }
 
-    /** Loads a real playlist's tracks (from a [YtPlaylist.url]) so it can actually be played, not just browsed. */
     /** A whole playlist, page after page, with its name and owner. Throws if it can't be read (private, deleted). */
     suspend fun fetchWholePlaylist(playlistUrl: String, limit: Int = 1_000): WholePlaylist = withContext(Dispatchers.IO) {
         val extractor = service.getPlaylistExtractor(playlistUrl)
@@ -398,7 +472,7 @@ object YouTubeExtractorService {
             Log.w("YtExtract", "no candidates found for '$query'")
             return emptyList()
         }
-        val (clean, rest) = candidates.partition { item -> BAD_KEYWORDS.none { item.name.lowercase().contains(it) } }
+        val (clean, rest) = candidates.partition { item -> !isAnotherVersion(item.name) || isAnotherVersion(title) }
         return (clean + rest).mapNotNull { extractVideoId(it.url) }.distinct().take(5)
     }
 
@@ -438,7 +512,7 @@ object YouTubeExtractorService {
             if (key.isBlank() || key == seedKey) continue
             if (key in excludeKeys) continue
             if (!seen.add(key)) continue
-            if (BAD_KEYWORDS.any { item.title.lowercase().contains(it) }) continue
+            if (isAnotherVersion(item.title)) continue
             result.add(item)
         }
         return result
@@ -450,8 +524,9 @@ object YouTubeExtractorService {
         t = Regex("""\(.*?\)""").replace(t, "")
         t = Regex("""\[.*?]""").replace(t, "")
         t = Regex("""\b(official)?\s*(video|audio|music video|lyric video|visualizer)\b""").replace(t, "")
-        t = Regex("""[^a-z0-9]""").replace(t, "")
-        return t.trim()
+        // Letters of every script: a Hindi title used to come out empty, and the song was dropped.
+        t = Regex("""[^\p{L}\p{N}\p{M}]""").replace(t, "")
+        return t.ifEmpty { title.trim().lowercase() }
     }
 
     private fun songKey(artist: String, title: String) = "${artist.trim().lowercase()}|${title.trim().lowercase()}"

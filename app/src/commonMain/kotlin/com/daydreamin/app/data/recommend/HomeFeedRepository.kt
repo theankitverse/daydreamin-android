@@ -116,7 +116,7 @@ class HomeFeedRepository {
             System.currentTimeMillis() - current.generatedAtMs > MAX_AGE_MS ||
             current.isPopular != seeds.isEmpty() ||
             (current.isPopular && current.region != Region.country) ||
-            (!current.isPopular && seeds.map { it.song.playId }.count { it !in current.seedIds } >= 2)
+            (!current.isPopular && seeds.map { it.song.playId }.count { it !in current.seedIds } >= 4)
         if (stale) refresh()
     }
 
@@ -169,11 +169,14 @@ class HomeFeedRepository {
         val recent = history.take(40).map { Recommender.titleKey(it.title) }
         val likedKeys = liked.map { Recommender.titleKey(it.title) }
         val exclude = (recent + likedKeys + skipped).toSet()
+        // Offered last time and passed over: give something else the place.
+        val shown = _feed.value?.takeIf { !it.isPopular }?.topPicks.orEmpty().map { Recommender.titleKey(it.title) }.toSet()
+        val cold = Recommender.coldArtists(stats.values)
 
         // A mix grown from one or two songs is narrow; until there's more to go on, the charts
         // fill in below it.
         val thin = seeds.size < THIN_SEEDS
-        val gate = Semaphore(3)
+        val gate = Semaphore(4)
         val (mixes, popular) = coroutineScope {
             val popular = if (thin) async { popularSources() } else null
             val mixes = seeds.map { seed -> async { gate.withPermit { seed to mixFor(seed, exclude) } } }.awaitAll()
@@ -185,26 +188,29 @@ class HomeFeedRepository {
         }
 
         val affinity = Recommender.artistAffinity(scores)
-        val ranked = Recommender.rank(mixes, affinity, exclude)
+        val ranked = Recommender.rank(mixes, affinity, exclude, shown, cold)
         // One or two seeds can give a tiny mix (a new album's radio is mostly that artist, and the
         // per-artist cap trims it hard); topped up from the charts, yours first, it stays a real list.
         val personalPicks = ranked.capPerArtist(3).take(30)
         val topPicks = if (popular != null && personalPicks.size < MIN_PICKS) {
             PopularFeed.topUp(personalPicks, popular, exclude, target = 30)
         } else personalPicks
-        val featured = topPicks.take(12).map { Recommender.titleKey(it.title) }.toSet()
+        // Nothing twice on Home: each row leaves out what the ones above it already have.
+        val featured = topPicks.map { Recommender.titleKey(it.title) }.toMutableSet()
+        fun List<Song>.unseen() = Recommender.distinctSongs(filterNot { Recommender.titleKey(it.title) in featured })
+        fun FeedShelf.shown() = also { s -> featured += s.songs.map { Recommender.titleKey(it.title) } }
 
         val shelves = buildList {
-            // The two seeds you're most into, each with its own radio.
-            mixes.sortedByDescending { it.first.weight }.take(2).forEach { (seed, mix) ->
-                val songs = mix.filterNot { Recommender.titleKey(it.title) in featured }.capPerArtist(3).take(15)
-                if (songs.size >= 5) add(FeedShelf("because-${seed.song.playId}", "Because you like", "“${seed.song.title}”", songs))
+            // The seeds you're most into, each with its own radio.
+            mixes.sortedByDescending { it.first.weight }.take(3).forEach { (seed, mix) ->
+                val songs = mix.unseen().capPerArtist(3).take(15)
+                if (songs.size >= 5) add(FeedShelf("because-${seed.song.playId}", "Because you like", "“${com.daydreamin.app.data.repository.cleanVideoTitle(seed.song.title)}”", songs).shown())
             }
-            moreFromTopArtist(affinity, scores, exclude)?.let(::add)
+            moreFromTopArtist(affinity, scores, exclude + featured)?.let { add(it.shown()) }
             // Artists you've never played, but that keep coming up around the ones you do.
             val fresh = ranked
                 .filter { val key = Recommender.artistKey(it.artist); key !in affinity && !Recommender.isLabel(key) }
-                .filterNot { Recommender.titleKey(it.title) in featured }
+                .unseen()
                 .capPerArtist(1)
                 .take(15)
             if (fresh.size >= 5) add(FeedShelf("fresh", "Fresh finds", "Artists you haven't played yet", fresh))
@@ -214,7 +220,7 @@ class HomeFeedRepository {
         HomeFeed(
             generatedAtMs = System.currentTimeMillis(),
             seedIds = seeds.map { it.song.playId },
-            basedOn = seeds.map { Recommender.primaryArtist(it.song.artist) }.filter { it.isNotBlank() }.distinct().take(3),
+            basedOn = seeds.sortedByDescending { it.weight }.filterNot { Recommender.isLabel(Recommender.artistKey(it.song.artist)) }.map { Recommender.primaryArtist(it.song.artist) }.filter { it.isNotBlank() }.distinct().take(3),
             topPicks = topPicks,
             shelves = shelves,
             toppedUp = topPicks.size > personalPicks.size,
@@ -234,7 +240,7 @@ class HomeFeedRepository {
     private suspend fun mixFor(seed: Seed, exclude: Set<String>): List<Song> {
         val song = seed.song
         val videoId = song.videoId?.takeIf { it.isNotBlank() }
-            ?: YouTubeExtractorService.search("${song.artist} ${song.title}", limit = 3).firstOrNull()?.videoId
+            ?: app.repository.smartSearch("${song.artist} ${song.title}").getOrNull()?.firstNotNullOfOrNull { it.videoId }
                 ?.also { TasteProfile.rememberVideoId(song, it) }
             ?: return emptyList()
         return runCatching {
@@ -250,13 +256,12 @@ class HomeFeedRepository {
     ): FeedShelf? {
         val topKey = affinity.entries.sortedByDescending { it.value }.map { it.key }.firstOrNull { !Recommender.isLabel(it) } ?: return null
         val name = scores.values.map { it.first }.firstOrNull { Recommender.artistKey(it.artist) == topKey }?.let { Recommender.primaryArtist(it.artist) } ?: return null
-        val songs = YouTubeExtractorService.search(name, limit = 30)
-            .map { it.toSong() }
+        val songs = app.repository.smartSearch(name).getOrDefault(emptyList())
             .filter { Recommender.artistKey(it.artist) == topKey }
             .filterNot { Recommender.titleKey(it.title) in exclude }
             .distinctBy { Recommender.titleKey(it.title) }
             .take(15)
-        return if (songs.size >= 5) FeedShelf("artist-$topKey", "More from $name", null, songs) else null
+        return if (songs.size >= 4) FeedShelf("artist-$topKey", "More from $name", null, songs) else null
     }
 
     private suspend fun readCache(): HomeFeed? = withContext(Dispatchers.IO) {

@@ -70,6 +70,8 @@ actual object PlayerController {
      * through the queue. Back to 0 once a song has played for a while, or when you pick something.
      */
     private var troubleInARow = 0
+    /** Something was added to Up Next by hand since this song started: its radio mustn't replace that. */
+    private var queueTouched = false
     /** The next transition is a skip you asked for (it doesn't count as trouble). */
     private var userSkip = false
 
@@ -130,6 +132,7 @@ actual object PlayerController {
         val previous = _meta.value.currentSong
         if (previous != null && previous.playId != song.playId) backStack.addLast(previous)
         val request = ++playRequest
+        queueTouched = false
         earlyEnds.clear()
         // The song you're leaving stops now, not when the new one has loaded.
         engine.stop()
@@ -159,17 +162,16 @@ actual object PlayerController {
     }
 
     /** Up Next from YouTube Music's radio for [song], in the background; lands only if it's still playing. */
-    private fun fillWithRadio(song: Song, videoId: String?) {
-        if (videoId == null) {
-            // A downloaded song with no connection: carry on with the other downloads.
-            val others = Downloads.items.value.values.map { it.song }.filter { it.playId != song.playId && Downloads.isDownloaded(it.playId) }.shuffled()
-            if (others.isNotEmpty()) _meta.update { it.copy(queue = others) }
-            return
-        }
+    private fun fillWithRadio(song: Song, videoId: String?, continuing: Boolean = false) {
         scope.launch {
-            val radio = runCatching { buildRadioQueue(song, videoId) }.getOrDefault(emptyList())
+            // A chart song doesn't know its video yet: look it up. (Up Next used to stay empty then, and the music stopped.)
+            val id = videoId ?: withContext(Dispatchers.IO) { AppGraph.repository.resolveStream(song).getOrNull()?.videoId }
+            var radio = if (id == null) emptyList() else runCatching { buildRadioQueue(song, id, continuing) }.getOrDefault(emptyList())
             Log.d(TAG, "up next for '${song.title}': ${radio.size} tracks from its radio")
-            if (radio.isNotEmpty() && _meta.value.currentSong?.playId == song.playId) {
+            // No connection: carry on with the downloads.
+            if (radio.isEmpty() && _meta.value.queue.isEmpty()) radio = Downloads.items.value.values.map { it.song }.filter { it.playId != song.playId && Downloads.isDownloaded(it.playId) }.shuffled()
+            // (Only if nothing was queued by hand while this was being put together.)
+            if (radio.isNotEmpty() && _meta.value.currentSong?.playId == song.playId && !queueTouched) {
                 _meta.update { it.copy(queue = radio) }
                 prepareNext()
                 persistNow()
@@ -184,13 +186,16 @@ actual object PlayerController {
      */
     private suspend fun load(song: Song, startMs: Long, request: Int): Loaded? {
         var waitedForNetwork = false
+        var triesOnline = 0
         while (true) {
             if (request != playRequest) return null
             try {
                 return openDeck(song, startMs)
             } catch (e: Throwable) {
                 if (request != playRequest) return null
-                if (isNetworkError(e)) {
+                // Connected, and still failing the same way: it is this song. (This used to wait for a
+                // connection forever, with the song never starting and nothing moving on.)
+                if (isNetworkError(e) && (noConnection(e) || ++triesOnline < 4)) {
                     // Not this song's fault — skipping would just fail the next one too. Keep trying.
                     if (!waitedForNetwork) {
                         Log.w(TAG, "no connection for '${song.title}': ${e.message} — waiting")
@@ -198,7 +203,7 @@ actual object PlayerController {
                         waitedForNetwork = true
                     }
                     if (e is StreamExpiredException) YouTubeExtractorService.invalidateAllStreams()
-                    delay(3_000)
+                    delay(if (triesOnline <= 1) 800L else 3_000L)
                     continue
                 }
                 failed(song, e)
@@ -233,6 +238,11 @@ actual object PlayerController {
     private fun isNetworkError(e: Throwable): Boolean =
         generateSequence(e) { it.cause }.any { it is IOException || it is UnknownHostException } &&
             generateSequence(e) { it.cause }.none { it.message?.contains("no audio", ignoreCase = true) == true }
+
+    /** Nothing could be reached at all, as opposed to YouTube answering and refusing. */
+    private fun noConnection(e: Throwable): Boolean = generateSequence(e) { it.cause }.any {
+        it is UnknownHostException || it is java.net.ConnectException || it is java.net.NoRouteToHostException || it is java.net.SocketTimeoutException || it.message?.contains("connection dropped (test)") == true
+    }
 
     /** The song itself can't be played (removed, region-locked, no audio): say so and move on — but not in an endless loop. */
     private fun failed(song: Song, e: Throwable) {
@@ -325,7 +335,8 @@ actual object PlayerController {
         preparedFor = null
         preparedQuality = null
         recordStart(newSong)
-        if (remaining.isEmpty()) fillWithRadio(newSong, newSong.videoId ?: Downloads.downloadedSong(newSong.playId)?.videoId)
+        queueTouched = false
+        if (remaining.isEmpty() && _meta.value.repeatMode == RepeatMode.OFF) fillWithRadio(newSong, newSong.videoId ?: Downloads.downloadedSong(newSong.playId)?.videoId, continuing = true)
         prepareNext()
         persistSoon()
         Log.d(TAG, "gapless advance to '${newSong.title}'")
@@ -481,6 +492,7 @@ actual object PlayerController {
     private fun edit(change: (PlaybackMeta) -> PlaybackMeta) {
         scope.launch {
             _meta.update(change)
+            queueTouched = true
             prepareNext()
             persistSoon()
         }
@@ -489,6 +501,7 @@ actual object PlayerController {
     // ---- remembering
 
     private fun recordStart(song: Song) {
+        SessionTaste.started(song)
         AppGraph.appScope.launch {
             AppGraph.prefs.pushHistory(song)
             TasteProfile.recordPlay(song)
@@ -502,6 +515,7 @@ actual object PlayerController {
         val position = engine.positionMs
         val duration = _progress.value.durationMs
         if (engine.current != null && position in EARLY_SKIP_MIN_MS until EARLY_SKIP_MAX_MS && (duration <= 0 || duration > 60_000)) {
+            SessionTaste.skipped(song)
             AppGraph.appScope.launch { TasteProfile.recordSkip(song) }
         }
     }

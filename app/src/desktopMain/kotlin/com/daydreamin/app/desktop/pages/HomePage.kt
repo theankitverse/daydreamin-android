@@ -147,6 +147,7 @@ fun HomePage() {
                     }
                 }
             }
+            item(key = "vibe") { com.daydreamin.app.ui.screens.vibe.VibeCard(Modifier.padding(horizontal = DSpace.pagePad)) }
             if (history.isNotEmpty()) item(key = "recent") {
                 val recent = history.distinctBy { it.playId }
                 Shelf("Recently played", recent, onShowAll = { nav.go(Route.History) }) { song, m -> SongCard(song, recent, playingId, m, withRadio = true) }

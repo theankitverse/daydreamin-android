@@ -56,7 +56,7 @@ class RangeChunkingTest {
         val server = RangeServer(body)
         val bytes = readAll(RangeChunkingDataSource(server, 1_048_576), DataSpec(TestUri))
         assertArrayEquals(body, bytes)
-        assertEquals(3, server.requests) // 1 MB + 1 MB + the rest
+        assertEquals(4, server.requests) // a quick first 256 KB, then 1 MB + 1 MB + the rest
     }
 
     @Test fun `starting partway and stopping early read just that span`() {

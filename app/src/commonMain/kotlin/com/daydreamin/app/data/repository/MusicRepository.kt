@@ -13,7 +13,11 @@ import com.daydreamin.app.data.youtube.YtPlaylist
 import com.daydreamin.app.data.youtube.YtTrack
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
-import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.withTimeoutOrNull
+import com.daydreamin.app.data.Region
 import kotlinx.coroutines.withContext
 
 /**
@@ -26,37 +30,64 @@ class MusicRepository {
     private val itunes get() = NetworkModule.itunes
     private val lrcLib get() = NetworkModule.lrcLib
 
-    suspend fun search(query: String): Result<List<Song>> = safeCall {
-        itunes.search(term = query).results
-            .filter { it.trackName.isNotBlank() }
-            .map { it.toSong() }
+    /** iTunes alone: its artwork for a song already known by name (imported playlists). */
+    suspend fun catalogSearch(query: String): Result<List<Song>> = safeCall {
+        itunes.search(term = query, country = Region.country).results.filter { it.trackName.isNotBlank() }.map { it.toSong() }
     }
 
+    private val searches = object : LinkedHashMap<String, Pair<Long, List<Song>>>(32, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Pair<Long, List<Song>>>?) = size > 40
+    }
+    private val background = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
     /**
-     * The real search engine behind the Search screen: iTunes and YouTube are queried in
-     * parallel (not sequentially — this is what keeps it fast despite hitting two sources),
-     * then merged into one popularity-ranked, typo-tolerant, deduped list. See
-     * [rankAndMergeSearchResults] for the actual ranking logic.
+     * The search behind every search box: YouTube Music, iTunes and YouTube's videos all at once,
+     * ranked into one list by [SearchRanking]. A slow or broken source never holds up the others:
+     * once YouTube Music has answered, the rest get a moment more and then it goes on without them.
      */
     suspend fun smartSearch(query: String): Result<List<Song>> = safeCall {
-        val parsed = parseSearchQuery(query)
-        coroutineScope {
-            val itunesDeferred = async {
-                val itunesQuery = if (parsed.titlePart != null && parsed.artistPart != null) {
-                    "${parsed.titlePart} ${parsed.artistPart}"
-                } else parsed.raw
-                runCatching { itunes.search(term = itunesQuery).results.filter { it.trackName.isNotBlank() }.map { it.toSong() } }
-                    .getOrDefault(emptyList())
+        val asked = query.trim()
+        val key = SearchRanking.fold(asked).ifEmpty { asked }
+        synchronized(searches) { searches[key] }?.let { (at, songs) -> if (System.currentTimeMillis() - at < SEARCH_KEEP_MS) return@safeCall songs }
+
+        val started = System.currentTimeMillis()
+        val music = background.async { runCatching { YouTubeExtractorService.searchSongs(asked) } }
+        val videos = background.async { runCatching { YouTubeExtractorService.searchVideos(asked) } }
+        val catalog = background.async { runCatching { itunes.search(term = asked, country = Region.country).results.filter { it.trackName.isNotBlank() }.map { it.toSong() } } }
+        try {
+            fun left(untilMs: Long) = (untilMs - (System.currentTimeMillis() - started)).coerceAtLeast(1)
+            // The usual case: YouTube Music answers in half a second. When it's struggling, the other two
+            // carry the search on their own rather than you waiting for it.
+            var songs = withTimeoutOrNull(left(PATIENCE_MS)) { music.await() }
+            val answered = songs?.isSuccess == true
+            var seen = withTimeoutOrNull(left(if (answered) PATIENCE_MS else SLOW_MS)) { videos.await() }
+            var stored = withTimeoutOrNull(left(if (answered) PATIENCE_MS else SLOW_MS)) { catalog.await() }
+            if (songs?.isSuccess != true && seen?.getOrNull()?.tracks.isNullOrEmpty()) {
+                // Neither side of YouTube came through (a dropped connection, say): once more, unhurried.
+                songs = withTimeoutOrNull(left(GIVE_UP_MS)) { music.await() }
+                seen = withTimeoutOrNull(8_000) { runCatching { YouTubeExtractorService.searchVideos(asked) } } ?: seen
+                stored = stored ?: withTimeoutOrNull(500) { catalog.await() }
             }
-            val youtubeDeferred = async { YouTubeExtractorService.search(parsed.raw, limit = 25) }
-            // Lyric-fragment queries aren't reliably covered by YT Music's curated MUSIC_SONGS
-            // catalog (it's scoped to song titles/artists, not arbitrary text) — a general video
-            // search catches lyric videos and captioned uploads that actually contain the line.
-            val broadDeferred = if (isLikelyLyricFragment(parsed.raw)) {
-                async { YouTubeExtractorService.searchBroad(parsed.raw, limit = 15) }
-            } else null
-            val youtubeResults = youtubeDeferred.await() + broadDeferred?.await().orEmpty()
-            rankAndMergeSearchResults(parsed, itunesDeferred.await(), youtubeResults)
+
+            val spelled = seen?.getOrNull()?.correction ?: songs?.getOrNull()?.correction
+            var official = songs?.getOrNull()?.tracks.orEmpty()
+            // Spelled wrongly: the official catalog is asked again with the right spelling.
+            if (answered && spelled != null && SearchRanking.fold(spelled) != key) {
+                official = (official + withTimeoutOrNull(3_000) { runCatching { YouTubeExtractorService.searchSongs(spelled).tracks }.getOrNull() }.orEmpty()).distinctBy { it.videoId }
+            }
+            val clips = seen?.getOrNull()?.tracks.orEmpty()
+            // A line of lyrics: the videos it turns up name the song; look those up in the catalog.
+            val lyricHits = if (!answered || !SearchRanking.looksLikeLyrics(asked)) emptyList() else withTimeoutOrNull(4_000) {
+                clips.take(2).map { v -> background.async { runCatching { YouTubeExtractorService.searchSongs(cleanVideoTitle(v.title).take(60)).tracks.take(1) }.getOrDefault(emptyList()) } }.awaitAll().flatten()
+            }.orEmpty()
+
+            val ranked = SearchRanking.rank(asked, official, stored?.getOrNull().orEmpty(), clips, spelled, lyricHits)
+            // Nothing at all because nothing could be reached is an error, not "no such song".
+            if (ranked.isEmpty()) throw songs?.exceptionOrNull() ?: seen?.exceptionOrNull() ?: if (songs == null && seen == null) java.io.IOException("search timed out") else return@safeCall emptyList()
+            if (answered && seen?.isSuccess == true && ranked.isNotEmpty()) synchronized(searches) { searches[key] = System.currentTimeMillis() to ranked }
+            ranked
+        } finally {
+            catalog.cancel()
         }
     }
 
@@ -155,6 +186,14 @@ class MusicRepository {
         LyricsResponse(null, null)
     }
 
+    private companion object {
+        const val SEARCH_KEEP_MS = 15 * 60_000L
+        /** How long each catalog gets before the search goes on without it. */
+        const val PATIENCE_MS = 1_800L
+        const val SLOW_MS = 4_000L
+        const val GIVE_UP_MS = 12_000L
+    }
+
     private fun ItunesSearchItem.toSong(): Song {
         val cover = artworkUrl100.replace("100x100bb", "200x200bb")
         val coverXl = artworkUrl100.replace("100x100bb", "600x600bb")
@@ -200,10 +239,21 @@ class MusicRepository {
     }
 }
 
-fun YtTrack.toSong() = Song(
+fun YtTrack.toSong(): Song {
+    val channel = cleanChannelName(artist)
+    val clean = cleanVideoTitle(title)
+    // "Queen – Bohemian Rhapsody" by "Queen Official": the name before the dash is the artist.
+    val named = Regex("""^(.{2,60}?)\s+[-–—]\s+(.+)$""").find(clean)?.takeIf { m ->
+        val before = SearchRanking.fold(m.groupValues[1]).replace(" ", "")
+        before.length >= 3 && SearchRanking.fold(channel).replace(" ", "").let { it.startsWith(before) || before.startsWith(it) }
+    }
+    return if (named != null) song(named.groupValues[2].trim(), named.groupValues[1].trim()) else song(withoutArtistPrefix(clean, channel), channel)
+}
+
+private fun YtTrack.song(title: String, artist: String) = Song(
     id = videoId,
-    title = withoutArtistPrefix(cleanVideoTitle(title), cleanChannelName(artist)),
-    artist = cleanChannelName(artist),
+    title = title,
+    artist = artist,
     cover = thumbnail,
     coverXl = thumbnail,
     duration = durationSeconds,
@@ -215,23 +265,29 @@ private val NOVELTY = Regex("""\b(ringtone|ring tone|alarm|notification sound)\b
 
 /** Clutter that video titles carry and song titles don't. */
 private val TITLE_TAIL = Regex(
-    """\s*[-–—:]?\s*[(\[]?\s*\b(official\s+)?(full\s+)?(music\s+video|video\s+song|lyric(al)?\s+video|video|audio|m/?v|visuali[sz]er|4k)\b\s*[)\]]?\s*$""",
+    """\s*[-–—:|]?\s*[(\[]?\s*\b(official\s+)?(full\s+)?(music\s+video|video\s+song|full\s+song|song\s+lyrics|with\s+lyrics|lyric(al)?\s+video|video|audio|lyrics|m/?v|visuali[sz]er|hd|4k|8k)\b\s*[)\]]?\s*$""",
     RegexOption.IGNORE_CASE,
 )
+private val TITLE_HEAD = Regex("""^\s*(official\s+|full\s+|lyrical\s*)+(video|song|audio)?\s*[:|]\s*""", RegexOption.IGNORE_CASE)
+private val CREDITS = Regex("""\s+(prod\.?(\s+by)?|with)\s+@.*$|\s+prod\.\s.*$""", RegexOption.IGNORE_CASE)
 private val BRACKETED_CLUTTER = Regex(
-    """\s*[(\[][^()\[\]]*\b(official|lyric|lyrical|video|audio|visuali[sz]er|full song|hd|4k)\b[^()\[\]]*[)\]]""",
+    """\s*[(\[][^()\[\]]*\b(official|lyrics?|lyrical|video|audio|visuali[sz]er|full song|hd|4k|8k)\b[^()\[\]]*[)\]]""",
     RegexOption.IGNORE_CASE,
 )
 
 /** "Kesariya || Official Music Video (4K)" -> "Kesariya". Never empties a title — "Video Games" stays "Video Games". */
 internal fun cleanVideoTitle(raw: String): String {
-    var t = raw.split(" || ", " | ", "｜").first().ifBlank { raw }
-    t = BRACKETED_CLUTTER.replace(t, "")
-    repeat(2) {
+    var t = TITLE_HEAD.replace(raw, "").ifBlank { raw }
+    t = t.split(" || ", " | ", "｜").first().ifBlank { t }
+    t = CREDITS.replace(BRACKETED_CLUTTER.replace(t, ""), "").ifBlank { t }
+    repeat(3) {
         val m = TITLE_TAIL.find(t)
         if (m != null && m.range.first > 0) t = t.substring(0, m.range.first)
     }
-    return t.trim().trimEnd('-', '–', '—', ':', '|').trim().ifBlank { raw.trim() }
+    t = t.trim().trimEnd('-', '–', '—', ':', '|').trim()
+    // "Sheila Ki Jawani" in quotes, with only clutter after them.
+    Regex("""^["“'‘](.{2,})["”'’]$""").find(t)?.let { t = it.groupValues[1].trim() }
+    return t.ifBlank { raw.trim() }
 }
 
 /** "Taylor Swift - Anti-Hero" by Taylor Swift -> "Anti-Hero": the artist is already shown under the title. */

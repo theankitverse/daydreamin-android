@@ -113,7 +113,7 @@ kotlin {
 
             // On-device YouTube search + stream extraction — no backend needed to resolve playable audio.
             // Pin to a recent release: YouTube's internal formats shift and older extractor versions stop working.
-            implementation("com.github.TeamNewPipe:NewPipeExtractor:v0.26.5")
+            implementation("com.github.TeamNewPipe:NewPipeExtractor:v0.27.1")
             implementation("org.jsoup:jsoup:1.18.1")
 
             // Real backdrop blur / frosted-glass effect (Apple Music-style "liquid glass")

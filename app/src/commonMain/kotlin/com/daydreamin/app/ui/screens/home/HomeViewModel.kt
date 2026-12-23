@@ -27,12 +27,12 @@ private const val TAG = "StartupTiming"
 data class MoodCard(val title: String, val query: String, val accent: Long)
 
 val moodCards = listOf(
-    MoodCard("Chill", "chill lofi relax", 0xFF7FB2FF),
+    MoodCard("Chill", "chill relax", 0xFF7FB2FF),
     MoodCard("Late Night", "late night drive songs", 0xFFA78BFA),
-    MoodCard("Focus", "lofi study focus beats", 0xFF5EEAD4),
-    MoodCard("Workout", "gym workout motivational", 0xFFFF7A7A),
+    MoodCard("Focus", "study focus beats", 0xFF5EEAD4),
+    MoodCard("Workout", "gym workout", 0xFFFF7A7A),
     MoodCard("Romance", "romantic love songs", 0xFFF472B6),
-    MoodCard("Party", "party dance hits", 0xFFFBBF24),
+    MoodCard("Party", "party dance", 0xFFFBBF24),
     MoodCard("Devotional", "devotional bhajan kirtan", 0xFFFDBA74),
     MoodCard("Feel Good", "feel good happy songs", 0xFF86EFAC),
 )
@@ -95,12 +95,10 @@ class HomeViewModel : ViewModel() {
         moodJob?.cancel()
         _browse.value = MoodBrowse(mood, loading = true)
         moodJob = viewModelScope.launch {
-            repo.search(mood.query).fold(
+            runCatching { com.daydreamin.app.data.recommend.VibeMaker.make(mood.query) }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }.fold(
                 onSuccess = { found ->
-                    // The catalog often lists the same recording on several compilations — one row each is plenty.
-                    val songs = found.distinctBy { it.title.trim().lowercase() to it.artist.trim().lowercase() }
-                    _browse.value = MoodBrowse(mood, loading = false, songs = songs)
-                    prefetchTop(songs)
+                    _browse.value = MoodBrowse(mood, loading = false, songs = found)
+                    prefetchTop(found)
                 },
                 onFailure = { e -> _browse.value = MoodBrowse(mood, loading = false, error = friendlyError(e)) },
             )
@@ -114,7 +112,7 @@ class HomeViewModel : ViewModel() {
     private fun prefetchTop(songs: List<Song>) {
         viewModelScope.launch {
             songs.take(3).forEachIndexed { index, song ->
-                YouTubeExtractorService.prefetchSong(song.artist, song.title)
+                song.videoId?.let(YouTubeExtractorService::prefetch) ?: YouTubeExtractorService.prefetchSong(song.artist, song.title)
                 if (index == 0) PlayerController.warmUp(song)
                 delay(250)
             }

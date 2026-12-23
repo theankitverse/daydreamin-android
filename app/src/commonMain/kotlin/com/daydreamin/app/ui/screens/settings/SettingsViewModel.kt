@@ -48,7 +48,7 @@ class SettingsViewModel : ViewModel() {
             // itself worked fine. Falls back to regular YouTube search, which playback also uses.
             val probe = "Shape of You Ed Sheeran"
             val ok = YouTubeExtractorService.search(probe, limit = 1).isNotEmpty() ||
-                YouTubeExtractorService.searchBroad(probe, limit = 1).isNotEmpty()
+                runCatching { YouTubeExtractorService.searchVideos(probe).tracks.isNotEmpty() }.getOrDefault(false)
             _extractorState.value = if (ok) ExtractorState.OK else ExtractorState.FAILED
         }
     }

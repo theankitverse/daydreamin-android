@@ -143,7 +143,7 @@ object PlaylistImport {
         val found = HashMap<String, String>()
         for ((index, song) in missing.withIndex()) {
             if (failures >= 3) break
-            val result = AppGraph.repository.search("${song.artist} ${song.title}")
+            val result = AppGraph.repository.catalogSearch("${song.artist} ${song.title}")
             if (result.isFailure) failures++
             result.getOrNull()?.firstOrNull()?.artworkUrl?.takeIf { it.isNotBlank() }?.let { found[song.playId] = it }
             if (found.size >= 10 || index == missing.lastIndex) { saveCovers(playlistId, found); found.clear() }

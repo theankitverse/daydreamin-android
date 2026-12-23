@@ -1,150 +1,238 @@
 package com.daydreamin.app.data.repository
 
 import com.daydreamin.app.data.model.Song
-import com.daydreamin.app.data.youtube.YouTubeExtractorService
 import com.daydreamin.app.data.youtube.YtTrack
-import kotlin.math.ln
-
-/** A search query, optionally split into "song" and "artist" halves when it matches an "X by Y" shape. */
-data class ParsedSearchQuery(
-    val raw: String,
-    val titlePart: String?,
-    val artistPart: String?,
-)
-
-private val BY_PATTERN = Regex("""^(.+?)\s+by\s+([\p{L}0-9&.,'\s]+)$""", RegexOption.IGNORE_CASE)
-
-/** Heuristic: a long, unstructured query reads more like a lyric fragment than a title/artist search. */
-fun isLikelyLyricFragment(query: String): Boolean = query.trim().split(Regex("\\s+")).size > 6
-
-fun parseSearchQuery(query: String): ParsedSearchQuery {
-    val trimmed = query.trim()
-    val match = BY_PATTERN.find(trimmed)
-    val title = match?.groupValues?.get(1)?.trim()
-    val artist = match?.groupValues?.get(2)?.trim()
-    return if (!title.isNullOrBlank() && !artist.isNullOrBlank()) {
-        ParsedSearchQuery(trimmed, title, artist)
-    } else {
-        ParsedSearchQuery(trimmed, null, null)
-    }
-}
-
-/** Levenshtein-based similarity in [0, 1] — 1.0 is identical. This is what makes typos ("Arujit Singh") still match. */
-fun textSimilarity(a: String, b: String): Double {
-    val la = a.trim().lowercase()
-    val lb = b.trim().lowercase()
-    if (la.isEmpty() || lb.isEmpty()) return 0.0
-    if (la == lb) return 1.0
-    val dist = levenshteinDistance(la, lb)
-    val maxLen = maxOf(la.length, lb.length)
-    return 1.0 - dist.toDouble() / maxLen
-}
-
-private fun levenshteinDistance(a: String, b: String): Int {
-    val prev = IntArray(b.length + 1) { it }
-    val curr = IntArray(b.length + 1)
-    for (i in 1..a.length) {
-        curr[0] = i
-        for (j in 1..b.length) {
-            curr[j] = if (a[i - 1] == b[j - 1]) prev[j - 1] else 1 + minOf(prev[j], curr[j - 1], prev[j - 1])
-        }
-        for (j in curr.indices) prev[j] = curr[j]
-    }
-    return prev[b.length]
-}
+import java.text.Normalizer
+import kotlin.math.log10
+import kotlin.math.pow
 
 /**
- * Merges iTunes + YouTube results into one ranked list instead of two separate ones.
+ * Turns what three catalogs answered into one list with the song you meant first.
  *
- * Two lessons learned by instrumenting real queries:
- *  - "boom shaka": YouTube Music's MUSIC_SONGS search is already popularity-ranked by Google's own
- *    algorithm (its #1 result matched Spotify's exactly), but iTunes' long-tail catalog floods
- *    generic-title queries with a dozen no-name artists that happen to share the exact title —
- *    so iTunes needs a real but modest discount, not blind trust.
- *  - "is this the real life is this just fantasy" (a Bohemian Rhapsody lyric): YouTube's own
- *    search for that literal text surfaced only cover/live versions, never Queen's studio
- *    original — but iTunes had it, appearing across *six* different catalog entries (different
- *    album releases). That repetition across many independent catalog entries is itself a real
- *    popularity/legitimacy signal — a song genuinely everyone has released and re-released beats
- *    a single one-off cover, regardless of which source's internal ranking found it first.
- *  So: neither source's ranking is trusted blindly. Position gives a modest edge (slightly more
- *  for YouTube Music since it's curated), and a "catalog repeat count" — how many near-duplicate
- *  entries a song has across *both* sources combined — acts as the tie-breaking popularity signal,
- *  since NewPipeExtractor doesn't expose a usable view count for MUSIC_SONGS results (always -1).
+ *  - YouTube Music's songs: the official catalog, ordered by Google's own idea of relevance.
+ *  - iTunes: another catalog, with the best artwork and album names.
+ *  - YouTube's videos: everything else (indie uploads, mashups, songs no label has), and the only
+ *    source that says how many people actually listen to something.
  *
- * Other pieces:
- *  - Typo tolerance: fuzzy (edit-distance) matching against the query, not exact substring —
- *    "Arujit Singh" still finds Arijit Singh.
- *  - "X by Y" queries get an extra boost when a candidate's title/artist both match the parsed
- *    halves, on top of (not instead of) the raw-query similarity.
- *  - An exact (near-100%) title match gets its own bonus, separate from position, so the real
- *    song doesn't lose to a partial/fuzzy match that merely happens to rank earlier.
- *  - Near-duplicate results from both sources (same song, different catalog) collapse to
- *    whichever scored higher, using fuzzy title+artist matching rather than an exact key, so
- *    genuinely different songs that happen to share a title (very common) aren't merged away.
+ * Entries for the same recording are gathered into one. Each is scored by how well its words match
+ * yours, times how known it is: a billion views beats an unknown song that happens to share the title.
  */
-fun rankAndMergeSearchResults(
-    query: ParsedSearchQuery,
-    itunesResults: List<Song>,
-    youtubeResults: List<YtTrack>,
-): List<Song> {
-    val similarityWeight = if (isLikelyLyricFragment(query.raw)) 0.35 else 1.0
+object SearchRanking {
 
-    // How many near-duplicate (title, artist) entries exist across BOTH catalogs combined —
-    // a song genuinely released/covered many times over is more likely the real, popular one
-    // than a single no-name entry that happens to share a query's exact words.
-    val allPairs = itunesResults.map { it.title to it.artist } + youtubeResults.map { it.title to it.artist }
-    fun catalogRepeatBonus(title: String, artist: String): Double {
-        val count = allPairs.count { (t, a) -> textSimilarity(t, title) > 0.85 && textSimilarity(a, artist) > 0.55 }
-        return minOf(40.0, (count - 1) * 10.0)
+    // ---- words
+
+    /** Lower case, accents off, punctuation out; "KR$NA" reads as "krsna". Letters of every script stay. */
+    fun fold(s: String): String = Normalizer.normalize(s.lowercase().replace('$', 's'), Normalizer.Form.NFD)
+        .replace(LATIN_ACCENTS, "").replace("'", "").replace("’", "")
+        .replace(NOT_WORD, " ").trim()
+
+    private val LATIN_ACCENTS = Regex("[\\u0300-\\u036f]")
+    private val NOT_WORD = Regex("[^\\p{L}\\p{N}\\p{M}]+")
+
+    /** One spelling for the many ways the same sound gets typed: raataan/ratan, kesariya/kesarya, channa/chana. */
+    private fun sound(word: String): String = word
+        .replace("aa", "a").replace("ee", "i").replace("oo", "u").replace("iy", "y").replace("ph", "f")
+        .replace('w', 'v').replace('z', 'j').replace('q', 'k')
+        .replace(DOUBLED, "$1")
+
+    private val DOUBLED = Regex("(.)\\1+")
+
+    private class Word(val text: String) { val sound = sound(text) }
+    private fun words(folded: String) = folded.split(' ').filter { it.isNotEmpty() }.map(::Word)
+
+    /** How well a typed word fits a word in a title: 1 the same, 0 not at all. [typing]: it may be unfinished. */
+    private fun fit(typed: Word, word: Word, typing: Boolean): Double = when {
+        typed.text == word.text -> 1.0
+        typed.sound == word.sound && typed.text.length > 2 -> 0.95
+        typing && word.text.startsWith(typed.text) -> 0.9
+        typed.text.length >= 4 && word.text.length >= 4 && (word.text.contains(typed.text) || typed.text.contains(word.text)) -> 0.8
+        minOf(typed.text.length, word.text.length) >= 4 -> maxOf(similarity(typed.text, word.text), similarity(typed.sound, word.sound)).let { if (it >= 0.7) it * 0.95 else 0.0 }
+        else -> 0.0
     }
 
-    fun scoreOf(title: String, artist: String, positionScore: Double, trustScore: Double): Double {
-        val rawSimilarity = maxOf(
-            textSimilarity(query.raw, title),
-            textSimilarity(query.raw, "$artist $title"),
-            textSimilarity(query.raw, "$title $artist"),
-        )
-        var score = positionScore + rawSimilarity * 100 * similarityWeight + trustScore + catalogRepeatBonus(title, artist)
-        if (rawSimilarity > 0.97) score += 40.0 // genuinely exact title match, not just close
-        val titlePart = query.titlePart
-        val artistPart = query.artistPart
-        if (titlePart != null && artistPart != null) {
-            val titleSim = textSimilarity(titlePart, title)
-            val artistSim = textSimilarity(artistPart, artist)
-            if (titleSim > 0.6 && artistSim > 0.6) score += 60.0
+    /** Edit-distance similarity, 0 to 1, counting two swapped letters as one slip. */
+    fun similarity(a: String, b: String): Double {
+        if (a == b) return 1.0
+        if (a.isEmpty() || b.isEmpty()) return 0.0
+        val d = Array(a.length + 1) { IntArray(b.length + 1) }
+        for (i in 0..a.length) d[i][0] = i
+        for (j in 0..b.length) d[0][j] = j
+        for (i in 1..a.length) for (j in 1..b.length) {
+            val same = if (a[i - 1] == b[j - 1]) 0 else 1
+            d[i][j] = minOf(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + same)
+            if (i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1]) d[i][j] = minOf(d[i][j], d[i - 2][j - 2] + 1)
         }
-        return score
+        return 1.0 - d[a.length][b.length].toDouble() / maxOf(a.length, b.length)
     }
 
-    data class Scored(val song: Song, val score: Double)
+    /** Words people add around a title that say nothing about which song it is. */
+    private val FILLER = setOf("song", "songs", "full", "official", "video", "audio", "lyrics", "lyric", "lyrical", "music", "mp3", "hd", "4k", "by", "ft", "feat", "from", "movie", "film", "gana", "gaana", "download", "play")
 
-    // iTunes' catalog includes a lot of unranked long-tail noise for generic phrases, so its
-    // position score decays faster than YouTube's. Its long-tail catalog also tends to return
-    // many different no-name artists under the exact same generic title ("Boom Shaka" x10) — cap
-    // each distinct title to its best few so noise doesn't crowd out variety further down the list.
-    val fromItunes = itunesResults.mapIndexed { index, song ->
-        val positionScore = (30 - index).coerceAtLeast(0) * 2.0
-        Scored(song, scoreOf(song.title, song.artist, positionScore, trustScore = 18.0))
-    }.groupBy { it.song.title.trim().lowercase() }
-        .flatMap { (_, group) -> group.sortedByDescending { it.score }.take(3) }
-    // YouTube Music's MUSIC_SONGS order is Google's own popularity/relevance ranking, so it gets
-    // a modest edge over iTunes' position score. Use a real view count when NewPipe happens to
-    // provide one; otherwise fall back to a flat "curated official catalog" floor rather than zero.
-    val fromYoutube = youtubeResults.mapIndexed { index, track ->
-        val positionScore = (30 - index).coerceAtLeast(0) * 2.3
-        val trust = if (track.viewCount > 0) ln(track.viewCount.toDouble() + 1.0) * 6.0 else 16.0
-        Scored(track.toSong(), scoreOf(track.title, track.artist, positionScore, trustScore = trust))
+    /** Another take on a song, and how much less likely it's what you meant unless you say so. */
+    private val VERSIONS = linkedMapOf(
+        "karaoke" to 0.25, "ringtone" to 0.2, "reaction" to 0.15, "tutorial" to 0.2, "teaser" to 0.2, "trailer" to 0.2, "jukebox" to 0.35, "status" to 0.3,
+        "tribute" to 0.3, "amv" to 0.2, "female" to 0.5, "cover" to 0.45, "instrumental" to 0.4, "nightcore" to 0.4, "parody" to 0.3, "slowed" to 0.55, "reverb" to 0.6, "sped" to 0.5, "8d" to 0.5,
+        "lofi" to 0.6, "mashup" to 0.6, "remix" to 0.6, "flip" to 0.6, "bootleg" to 0.5, "dj" to 0.65, "live" to 0.65, "concert" to 0.5, "acoustic" to 0.7, "unplugged" to 0.7,
+        "reprise" to 0.75, "extended" to 0.8, "demo" to 0.6,
+    )
+    private fun withLofi(folded: String) = folded.replace("lo fi", "lofi")
+    private fun versionsIn(folded: String): Set<String> = withLofi(folded).split(' ').filterTo(HashSet()) { it in VERSIONS }
+
+    private val BRACKETS = Regex("""[(\[][^()\[\]]*[)\]]""")
+    private val FEATURING = Regex("""\s+(feat|ft)\.?\s.*$""", RegexOption.IGNORE_CASE)
+
+    /** The title itself: no "(From …)", no "feat. …". */
+    private fun core(title: String): String = fold(title.replace(BRACKETS, " ").replace(FEATURING, "")).ifEmpty { fold(title) }
+
+    // ---- entries
+
+    private class Entry(val song: Song, val ytRank: Int?, val itunesRank: Int?, val album: String = "") {
+        val core = core(song.title)
+        val coreWords = words(core)
+        val titleWords = words(withLofi(fold(song.title)))
+        val artistFold = fold(song.artist)
+        val artistWords = words(artistFold).let { w -> w + w.zipWithNext { a, b -> Word(a.text + b.text) } }
+        val albumWords = words(fold(album))
+        val versions = versionsIn(fold(song.title))
     }
 
-    val ranked = (fromItunes + fromYoutube).sortedByDescending { it.score }
-    val kept = mutableListOf<Scored>()
-    for (candidate in ranked) {
-        val isDuplicate = kept.any { existing ->
-            textSimilarity(existing.song.title, candidate.song.title) > 0.85 &&
-                textSimilarity(existing.song.artist, candidate.song.artist) > 0.55
+    private class Group(first: Entry) {
+        val entries = mutableListOf(first)
+        val lead get() = entries.first()
+        var views = 0L
+        var videoRank: Int? = null
+
+        /** The same recording: same title and version, and an artist in common. */
+        fun takes(e: Entry): Boolean {
+            val l = lead
+            if (l.versions != e.versions) return false
+            if (l.core != e.core && similarity(l.core.replace(" ", ""), e.core.replace(" ", "")) < 0.88) return false
+            return l.artistWords.any { a -> a.text.length >= 3 && a.text !in COMMON_NAMES && e.artistWords.any { it.text == a.text || it.sound == a.sound } } || l.artistFold == e.artistFold
         }
-        if (!isDuplicate) kept.add(candidate)
     }
-    return kept.map { it.song }
+    private val COMMON_NAMES = setOf("the", "and", "singh", "dj", "music", "records", "khan", "kumar", "various", "artists", "band", "feat", "official")
+
+    private fun nonLatin(s: String) = s.count { it.isLetter() && it.code > 0x24F } > s.count { it.isLetter() } / 2
+
+    /** Long enough to be a line from the song rather than its name. */
+    fun looksLikeLyrics(query: String): Boolean = words(fold(query)).size >= 6
+
+    /**
+     * [corrected]: the spelling YouTube suggested, if it did. [lyricHits]: for a line of lyrics, songs
+     * looked up from the videos that line turned up.
+     */
+    fun rank(query: String, music: List<YtTrack>, itunes: List<Song>, videos: List<YtTrack>, corrected: String? = null, lyricHits: List<YtTrack> = emptyList()): List<Song> {
+        val lyrics = looksLikeLyrics(query)
+        val asks = listOfNotNull(query, corrected?.takeIf { fold(it) != fold(query) }).map { Ask(it) }
+        val groups = mutableListOf<Group>()
+        fun add(e: Entry) { groups.firstOrNull { it.takes(e) }?.entries?.add(e) ?: groups.add(Group(e)) }
+        lyricHits.forEachIndexed { i, t -> add(Entry(t.toSong(), i, null)) }
+        music.forEachIndexed { i, t -> add(Entry(t.toSong(), i, null)) }
+        itunes.forEachIndexed { i, s -> add(Entry(s, null, i, s.album)) }
+
+        // Videos: how known each song is, and the songs only YouTube has.
+        val loose = mutableListOf<Pair<Int, YtTrack>>()
+        videos.forEachIndexed { rank, v ->
+            val title = " " + withLofi(fold(v.title)) + " "
+            val around = title + fold(v.artist).let { " $it ${it.replace(" ", "")} " }
+            val versions = versionsIn(title.trim())
+            val owners = groups.filter { g ->
+                val l = g.lead
+                l.versions == versions && l.core.isNotEmpty() && " ${l.core} " in title && (
+                    l.artistWords.any { a -> a.text.length >= 3 && a.text !in COMMON_NAMES && l.coreWords.none { it.text == a.text } && " ${a.text} " in around } ||
+                        g.entries.any { e -> e.albumWords.any { w -> w.text.length >= 4 && w.text !in FILLER && l.coreWords.none { it.text == w.text } && " ${w.text} " in title } }
+                    )
+            }
+            // Of several that fit ("Hello" and "Hello Hello"), the fullest title is the one.
+            val owner = owners.maxByOrNull { it.lead.core.length }
+            if (owner != null) {
+                owner.views = maxOf(owner.views, v.viewCount)
+                if (owner.videoRank == null) owner.videoRank = rank
+            } else loose += rank to v
+        }
+
+        // "arijit singh": most of the official results are by who you typed, so you want their songs.
+        val byThem = music.take(10).count { t -> asks.any { it.isArtist(Entry(t.toSong(), 0, null)) } }
+        val wantsArtist = music.isNotEmpty() && byThem >= minOf(10, music.size) * 0.4
+
+        class Ranked(val song: Song, val relevance: Double, val score: Double)
+        val known = groups.map { g ->
+            val relevance = g.entries.take(6).maxOf { e -> asks.maxOf { it.relevance(e, wantsArtist) } }
+                .let { r -> if (lyrics && (g.videoRank != null || g.entries.any { it.ytRank != null && it.ytRank < 3 })) maxOf(r, 0.6) else r }
+            val yt = g.entries.mapNotNull { it.ytRank }.minOrNull()
+            val it2 = g.entries.mapNotNull { it.itunesRank }.minOrNull()
+            val fame = near(yt) + 0.35 * near(it2) + 1.5 * fame(g.views) + (if (lyrics) 1.5 else 0.3) * near(g.videoRank) + 0.05 * (g.entries.size - 1).coerceAtMost(4)
+            Ranked(merged(g), relevance, relevance.pow(1.6) * (0.6 + fame))
+        }
+        val uploads = loose.mapNotNull { (rank, v) ->
+            if (v.durationSeconds !in 50..1_200) return@mapNotNull null
+            val e = Entry(v.toSong(), null, null)
+            val relevance = asks.maxOf { it.relevance(Entry(v.toSong().copy(title = v.title), null, null), false) }.let { if (lyrics) maxOf(it, 0.5) else it }
+            if (relevance < 0.6 && !lyrics) return@mapNotNull null
+            Ranked(e.song, relevance, 0.7 * relevance.pow(1.6) * (0.6 + 1.5 * fame(v.viewCount) + 0.5 * near(rank)))
+        }
+        val all = (known + uploads).sortedByDescending { it.score }
+        val best = all.firstOrNull()?.score ?: return emptyList()
+        // The tail: nothing that barely matches, unless there's little else.
+        val good = all.filter { it.relevance >= 0.4 && it.score >= best * 0.08 }
+        return (if (good.size >= 5) good else all.take(10)).map { it.song }.distinctBy { it.playId }.take(50)
+    }
+
+    private fun near(rank: Int?): Double = if (rank == null) 0.0 else 1.0 / (1.0 + rank / 4.0)
+    /** 0 at ten thousand views, 1 at a few billion. */
+    private fun fame(views: Long): Double = if (views <= 10_000) 0.0 else ((log10(views.toDouble()) - 4) / 5.4).coerceIn(0.0, 1.0)
+
+    /** Plays from YouTube Music's own upload (so no second lookup, and the right recording), with iTunes' artwork and album. */
+    private fun merged(g: Group): Song {
+        val yt = g.entries.filter { it.ytRank != null }.minByOrNull { it.ytRank!! }?.song
+        val it2 = g.entries.filter { it.itunesRank != null }.minByOrNull { it.itunesRank!! }?.song
+        if (yt == null) return it2 ?: g.lead.song
+        if (it2 == null) return yt
+        return yt.copy(cover = it2.cover.ifBlank { yt.cover }, coverXl = it2.coverXl.ifBlank { yt.coverXl }, album = it2.album, artistId = it2.artistId, genre = it2.genre, duration = yt.duration.takeIf { it > 0 } ?: it2.duration)
+    }
+
+    private class Ask(query: String) {
+        private val folded = withLofi(fold(query))
+        private val versions = versionsIn(folded)
+        private val foreign = nonLatin(query)
+        private val all = words(folded)
+        private val typed = all.filter { it.text !in FILLER }.ifEmpty { all }
+
+        fun isArtist(e: Entry): Boolean = typed.isNotEmpty() && typed.withIndex().all { (i, w) -> e.artistWords.any { fit(w, it, i == typed.lastIndex) >= 0.8 } }
+
+        fun relevance(e: Entry, wantsArtist: Boolean): Double {
+            if (typed.isEmpty()) return 0.0
+            // Typed in one script, titled in another: the words can't be compared, so trust the catalog's order.
+            if (foreign != nonLatin(e.song.title)) return 0.72 * versionFactor(e)
+            var weight = 0.0
+            var matched = 0.0
+            val used = HashSet<Word>()
+            typed.forEachIndexed { i, w ->
+                val typing = i == typed.lastIndex
+                val inTitle = e.titleWords.maxByOrNull { fit(w, it, typing) }
+                val t = inTitle?.let { fit(w, it, typing) } ?: 0.0
+                val a = e.artistWords.maxOfOrNull { fit(w, it, typing) } ?: 0.0
+                val b = e.albumWords.maxOfOrNull { fit(w, it, false) } ?: 0.0
+                if (t >= 0.7 && t >= a && inTitle != null) used += inTitle
+                val importance = 1.0 + w.text.length.coerceAtMost(8) / 4.0
+                weight += importance
+                matched += importance * maxOf(t, a * 0.98, b * 0.85)
+            }
+            val coverage = matched / weight
+            // Of the title's own words, how many you typed: "Perfect" fits "perfect" better than "Perfect Strangers".
+            val precision = if (e.coreWords.isEmpty()) 0.0 else e.coreWords.count { c -> used.any { it.text == c.text } || typed.any { fit(it, c, false) >= 0.7 } }.toDouble() / e.coreWords.size
+            val whole = when {
+                isArtist(e) -> if (wantsArtist) 1.0 else 0.8
+                wantsArtist && used.isNotEmpty() && e.artistWords.none { a -> typed.any { fit(it, a, false) >= 0.8 } } -> 0.45
+                else -> 0.72 + 0.28 * precision
+            }
+            return (coverage * whole * versionFactor(e)).coerceIn(0.0, 1.0)
+        }
+
+        private fun versionFactor(e: Entry): Double {
+            val extra = e.versions.filter { it !in versions }.minOfOrNull { VERSIONS.getValue(it) } ?: 1.0
+            val missing = if (versions.isNotEmpty() && e.versions.none { it in versions }) 0.35 else 1.0
+            return extra * missing
+        }
+    }
 }

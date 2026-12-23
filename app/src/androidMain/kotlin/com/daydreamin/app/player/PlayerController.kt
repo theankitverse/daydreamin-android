@@ -809,12 +809,15 @@ actual object PlayerController {
         }
     }
 
-    private suspend fun autoFillQueueFor(song: Song, videoId: String) {
-        val radioTracks = buildRadioQueue(song, videoId)
+    private suspend fun autoFillQueueFor(song: Song, videoId: String, continuing: Boolean = false) {
+        val before = _meta.value.queue
+        val radioTracks = buildRadioQueue(song, videoId, continuing)
 
         Log.d(TAG, "up next for '${song.title}': ${radioTracks.size} tracks from its radio")
         if (radioTracks.isNotEmpty() && _meta.value.currentSong?.playId == song.playId) {
-            _meta.update { it.copy(queue = radioTracks) }
+            // Songs you queued by hand while this was being put together stay, and stay first.
+            val added = _meta.value.queue.filter { q -> before.none { it.playId == q.playId } }
+            _meta.update { it.copy(queue = (added + radioTracks).distinctBy { s -> s.playId }) }
             prepareUpcoming()
             persistSnapshotNow()
         }
@@ -931,7 +934,7 @@ actual object PlayerController {
             // Queue ran dry — refill exactly like a fresh playSong() would, from this song's
             // own related tracks/radio mix, so a long listening session never stalls out.
             _meta.update { it.copy(queue = resolved.related.map { t -> t.toSong() }.filterNot { s -> s.playId == newCurrent.playId }) }
-            scope.launch { autoFillQueueFor(newCurrent, resolved) }
+            scope.launch { autoFillQueueFor(newCurrent, resolved.videoId, continuing = true) }
         } else if (Downloads.isDownloaded(newCurrent.playId)) {
             // A downloaded song has no lookup to borrow related songs from: its radio, or other downloads offline.
             fillQueueAfterDownloaded(newCurrent)
@@ -979,6 +982,7 @@ actual object PlayerController {
 
     /** History first, then the play count — in one coroutine, so the two never disagree about order. */
     private fun recordStart(song: Song) {
+        SessionTaste.started(song)
         app.appScope.launch {
             app.prefs.pushHistory(song)
             TasteProfile.recordPlay(song)
@@ -992,6 +996,7 @@ actual object PlayerController {
         val position = controller?.currentPosition ?: _progress.value.positionMs
         val duration = controller?.duration?.takeIf { it > 0 } ?: _progress.value.durationMs
         if (position in EARLY_SKIP_MIN_MS until EARLY_SKIP_MAX_MS && (duration <= 0 || duration > 60_000)) {
+            SessionTaste.skipped(song)
             app.appScope.launch { TasteProfile.recordSkip(song) }
         }
     }

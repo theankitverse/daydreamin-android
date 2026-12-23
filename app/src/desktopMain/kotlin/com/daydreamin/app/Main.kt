@@ -270,6 +270,7 @@ private fun routeFor(name: String): com.daydreamin.app.desktop.nav.Route {
         "settings-shortcuts" -> DRoute.Settings("SHORTCUTS")
         "nowplaying" -> { com.daydreamin.app.desktop.shell.DesktopUi.expanded = true; DRoute.Home }
         "recap" -> { com.daydreamin.app.ui.screens.recap.RecapLauncher.show(); DRoute.Home }
+        "vibe" -> { com.daydreamin.app.ui.screens.vibe.Vibe.show("Late night drive"); DRoute.Home }
         "share" -> {
             val cover = "https://i.ytimg.com/vi/fJ9rUzIMcZQ/hqdefault.jpg"
             com.daydreamin.app.ui.components.Share.song(com.daydreamin.app.data.model.Song(id = "fJ9rUzIMcZQ", title = "Bohemian Rhapsody", artist = "Queen", cover = cover, coverXl = cover, duration = 354, videoId = "fJ9rUzIMcZQ"))

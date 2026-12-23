@@ -225,6 +225,9 @@ fun HomeScreen(
                         nowPlaying = { nowPlaying },
                         onRefresh = vm::refreshMix,
                     )
+                    item(key = "vibe") {
+                        com.daydreamin.app.ui.screens.vibe.VibeCard(Modifier.animateItem().padding(horizontal = Space.gutter).padding(top = Space.section))
+                    }
                     if (history.isNotEmpty()) {
                         item(key = "recent") {
                             Section(title = "Recently played", modifier = Modifier.animateItem()) {

@@ -7,11 +7,15 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.datasource.HttpDataSource
 import androidx.media3.datasource.TransferListener
+import com.daydreamin.app.data.youtube.YouTubeExtractorService
 import kotlin.math.min
 
 /** Size of each ranged request. YouTube serves a request this size at full speed; past its first burst a single long one is held to ~2× playback speed. */
 internal const val STREAM_CHUNK_BYTES = 1L * 1024 * 1024
+/** The first piece is smaller, so a song starts sooner (and even from a link that serves only its first minute). */
+private const val FIRST_CHUNK_BYTES = 256L * 1024
 
 /**
  * Everything that fetches song audio — playback, downloads, warming the cache — goes through here.
@@ -51,11 +55,32 @@ internal class RangeChunkingDataSource(private val upstream: DataSource, private
 
     private fun openPiece() {
         val base = spec ?: throw IllegalStateException("not open")
-        val want = if (end != C.LENGTH_UNSET.toLong()) min(chunkBytes, end - position) else chunkBytes
-        val opened = upstream.open(base.buildUpon().setPosition(position).setLength(want).build())
+        val piece = if (position == 0L) min(FIRST_CHUNK_BYTES, chunkBytes) else chunkBytes
+        val want = if (end != C.LENGTH_UNSET.toLong()) min(piece, end - position) else piece
+        val opened = openRenewing(base, want)
         chunkOpen = true
         if (end == C.LENGTH_UNSET.toLong()) totalFromHeaders()?.let { total -> end = total }
         chunkLeft = if (opened != C.LENGTH_UNSET.toLong()) opened else want
+    }
+
+    /**
+     * Opens one piece. A link YouTube refuses (it often gives out ones that stop after a minute) is
+     * swapped for a working link to the same file, carrying on from the same byte with nothing heard.
+     */
+    private fun openRenewing(base: DataSpec, want: Long): Long {
+        var from = base
+        repeat(2) {
+            try {
+                return upstream.open(from.buildUpon().setPosition(position).setLength(want).build())
+            } catch (e: HttpDataSource.InvalidResponseCodeException) {
+                if (e.responseCode != 403 && e.responseCode != 410) throw e
+                val better = YouTubeExtractorService.replacementFor(from.uri.toString()) ?: throw e
+                upstream.close()
+                from = from.withUri(Uri.parse(better))
+                spec = from
+            }
+        }
+        return upstream.open(from.buildUpon().setPosition(position).setLength(want).build())
     }
 
     /** "Content-Range: bytes 0-1048575/4232944" — the full size, learned from the first piece. */

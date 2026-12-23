@@ -25,6 +25,7 @@ import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.FileOpen
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.DownloadDone
@@ -101,6 +102,7 @@ fun Sidebar(narrow: Boolean, width: Dp, modifier: Modifier = Modifier) {
                     if (current !is Route.Search) nav.go(Route.Search())
                     DesktopUi.requestSearchFocus()
                 }
+                NavRow(Icons.Rounded.AutoAwesome, "Vibe", selected = false, narrow, shortcut = null) { com.daydreamin.app.ui.screens.vibe.Vibe.show() }
             }
         }
         Panel(Modifier.fillMaxWidth().weight(1f)) {

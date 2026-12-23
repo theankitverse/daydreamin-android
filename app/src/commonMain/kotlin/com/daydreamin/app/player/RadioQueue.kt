@@ -2,90 +2,69 @@ package com.daydreamin.app.player
 
 import com.daydreamin.app.AppGraph
 import com.daydreamin.app.data.model.Song
+import com.daydreamin.app.data.recommend.Recommender
+import com.daydreamin.app.data.recommend.Seed
+import com.daydreamin.app.data.recommend.capPerArtist
 import com.daydreamin.app.data.repository.toSong
+import com.daydreamin.app.data.taste.TasteProfile
 import com.daydreamin.app.data.youtube.YouTubeExtractorService
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
 
-/** A song's radio shorter than this (after the per-artist cap) gets extended — see [buildRadioQueue]. */
-private const val MIN_RADIO_LENGTH = 15
+/** What this listening session has been like, for when Up Next runs out and has to carry it on. */
+object SessionTaste {
+    private val heard = ArrayDeque<Song>()
+    private val skippedArtists = HashMap<String, Int>()
+
+    @Synchronized fun started(song: Song) {
+        heard.removeAll { it.playId == song.playId }
+        heard.addLast(song)
+        while (heard.size > 12) heard.removeFirst()
+    }
+
+    @Synchronized fun skipped(song: Song) {
+        heard.removeAll { it.playId == song.playId }
+        val artist = Recommender.artistKey(song.artist)
+        if (!Recommender.isLabel(artist)) skippedArtists[artist] = (skippedArtists[artist] ?: 0) + 1
+    }
+
+    /** The last few you let play, newest first. */
+    @Synchronized internal fun recent(): List<Song> = heard.reversed()
+    /** Skipped twice this session: enough of them for now. */
+    @Synchronized internal fun unwanted(): Set<String> = skippedArtists.filterValues { it >= 2 }.keys.toSet()
+}
 
 /**
- * Up Next for [song] (whose YouTube video is [videoId]): YouTube Music's radio mix for it — the
- * same "Start radio" behind YT Music — without songs you just heard, at most three per artist,
- * and extended with the radios of a couple of other artists in it when it comes back short.
- * Shared by the Android and desktop players.
+ * Up Next for [song] (whose YouTube video is [videoId]). One radio is good for its first few songs and
+ * wanders after that, so this asks for a few and ranks them together: the song's own radio, and those
+ * of two songs near its top by other artists. What they agree on is what really belongs with the
+ * song, and rises. When [continuing] (a queue that ran out, rather than a song just picked), the
+ * songs you let play before it have a say too, so a long session stays what you started.
+ *
+ * Leaves out what you've just heard and what you keep skipping. Shared by the Android and desktop players.
  */
-suspend fun buildRadioQueue(song: Song, videoId: String): List<Song> {
-    val app = AppGraph
-    val recentTitles = app.prefs.history.first().take(15)
-        .map { YouTubeExtractorService.normalizeTitleForDedup(it.title) }
-        .toSet()
+suspend fun buildRadioQueue(song: Song, videoId: String, continuing: Boolean = false): List<Song> {
+    val stats = TasteProfile.snapshot().values
+    val recent = AppGraph.prefs.history.first().take(30).map { Recommender.titleKey(it.title) }
+    val exclude = (recent + stats.filter { it.mostlySkipped }.map { Recommender.titleKey(it.song.title) } + Recommender.titleKey(song.title)).toSet()
+    suspend fun radio(of: Song, id: String) = runCatching { YouTubeExtractorService.fetchRadioMix(id, of.title, of.artist, exclude) }
+        .getOrDefault(emptyList()).map { it.toSong() }.filterNot { it.playId == song.playId }
 
-    val primaryMix = YouTubeExtractorService
-        .fetchRadioMix(videoId, song.title, song.artist, recentTitles)
-        .map { it.toSong() }
+    val own = radio(song, videoId)
+    val artist = Recommender.artistKey(song.artist)
+    val near = own.filter { !it.videoId.isNullOrBlank() && Recommender.artistKey(it.artist) != artist }.distinctBy { Recommender.artistKey(it.artist) }.take(2)
+    val before = if (!continuing) emptyList() else SessionTaste.recent().filter { !it.videoId.isNullOrBlank() && it.playId != song.playId }.distinctBy { Recommender.artistKey(it.artist) }.take(2)
+    val others = coroutineScope {
+        (near.map { it to 0.55 } + before.map { it to 0.7 }).map { (s, weight) ->
+            async { withTimeoutOrNull(8_000) { Seed(s, weight) to radio(s, s.videoId!!) } }
+        }.awaitAll().filterNotNull().filter { it.second.isNotEmpty() }
+    }
+    val affinity = Recommender.artistAffinity(stats.associate { it.song.playId to (it.song to it.plays.toDouble()) })
+    return Recommender.rank(listOf(Seed(song, 1.0) to own) + others, affinity, exclude, coldArtists = Recommender.coldArtists(stats) + SessionTaste.unwanted())
         .filterNot { it.playId == song.playId }
-
-    // No more than a few tracks per artist, no matter how narrow the radio was.
-    var radioTracks = primaryMix
-        .distinctBy { YouTubeExtractorService.normalizeTitleForDedup(it.title) }
-        .capPerArtist(max = 3)
-
-    if (radioTracks.size < MIN_RADIO_LENGTH) {
-        val songArtist = song.artist.trim().lowercase()
-        val extenders = radioTracks
-            .filter { !it.videoId.isNullOrBlank() && it.artist.trim().lowercase() != songArtist }
-            .distinctBy { it.artist.trim().lowercase() }
-            .take(2)
-        val known = recentTitles + primaryMix.map { YouTubeExtractorService.normalizeTitleForDedup(it.title) }
-        val extensions = coroutineScope {
-            extenders.map { t ->
-                async {
-                    runCatching { YouTubeExtractorService.fetchRadioMix(t.videoId!!, t.title, t.artist, known) }
-                        .getOrDefault(emptyList())
-                        .map { it.toSong() }
-                        .filterNot { it.playId == song.playId }
-                }
-            }.awaitAll()
-        }
-        radioTracks = interleaveMany(radioTracks, extensions)
-            .distinctBy { YouTubeExtractorService.normalizeTitleForDedup(it.title) }
-            .capPerArtist(max = 3)
-    }
-    return radioTracks
-}
-
-/** Weaves each list in [secondaries] into [primary] every third slot instead of just appending them, so an extended radio doesn't read as "one song's radio, then a tacked-on chunk". */
-internal fun interleaveMany(primary: List<Song>, secondaries: List<List<Song>>): List<Song> {
-    if (secondaries.all { it.isEmpty() }) return primary
-    val leftovers = secondaries.map { ArrayDeque(it) }
-    val result = mutableListOf<Song>()
-    primary.forEachIndexed { index, song ->
-        result.add(song)
-        if ((index + 1) % 3 == 0) {
-            leftovers.forEach { queue -> if (queue.isNotEmpty()) result.add(queue.removeFirst()) }
-        }
-    }
-    leftovers.forEach { result.addAll(it) }
-    return result.distinctBy { it.playId }
-}
-
-/** Same artist (or artist-component, for collab credits like "KR$NA, Seedhe Maut") never
- *  appears more than [max] times — the actual fix for "recommendations are just the same
- *  one or two artists", regardless of how narrow the underlying radio mix was. */
-internal fun List<Song>.capPerArtist(max: Int): List<Song> {
-    val counts = mutableMapOf<String, Int>()
-    return filter { song ->
-        val components = song.artist.lowercase()
-            .split(Regex("""[,&/]|\bx\b|\bfeat\.?\b|\bft\.?\b|\bwith\b"""))
-            .map { it.trim() }
-            .filter { it.isNotBlank() }
-        if (components.isEmpty()) return@filter true
-        if (components.any { (counts[it] ?: 0) >= max }) return@filter false
-        components.forEach { counts[it] = (counts[it] ?: 0) + 1 }
-        true
-    }
+        .capPerArtist(3)
+        .take(40)
 }
