@@ -188,7 +188,9 @@ object SearchRanking {
         val it2 = g.entries.filter { it.itunesRank != null }.minByOrNull { it.itunesRank!! }?.song
         if (yt == null) return it2 ?: g.lead.song
         if (it2 == null) return yt
-        return yt.copy(cover = it2.cover.ifBlank { yt.cover }, coverXl = it2.coverXl.ifBlank { yt.coverXl }, album = it2.album, artistId = it2.artistId, genre = it2.genre, duration = yt.duration.takeIf { it > 0 } ?: it2.duration)
+        // Everyone credited, not only the first name YouTube gives.
+        val credits = if (fold(yt.artist) in fold(it2.artist)) it2.artist else yt.artist
+        return yt.copy(artist = credits, cover = it2.cover.ifBlank { yt.cover }, coverXl = it2.coverXl.ifBlank { yt.coverXl }, album = it2.album, artistId = it2.artistId, genre = it2.genre, duration = yt.duration.takeIf { it > 0 } ?: it2.duration)
     }
 
     private class Ask(query: String) {

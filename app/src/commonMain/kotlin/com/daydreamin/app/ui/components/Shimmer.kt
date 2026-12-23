@@ -6,7 +6,7 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.background
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -38,12 +38,16 @@ fun Modifier.shimmer(): Modifier {
         animationSpec = infiniteRepeatable(tween(1400, easing = LinearEasing)),
         label = "shimmerTranslate",
     )
-    val brush = Brush.linearGradient(
-        colors = listOf(Color.White.copy(alpha = 0.05f), Color.White.copy(alpha = 0.11f), Color.White.copy(alpha = 0.05f)),
-        start = Offset(translate, 0f),
-        end = Offset(translate + 400f, 400f),
-    )
-    return this.background(brush)
+    // The sweep is read while drawing, so a screenful of placeholders moves without recomposing.
+    return this.drawBehind {
+        drawRect(
+            Brush.linearGradient(
+                colors = listOf(Color.White.copy(alpha = 0.05f), Color.White.copy(alpha = 0.11f), Color.White.copy(alpha = 0.05f)),
+                start = Offset(translate, 0f),
+                end = Offset(translate + 400f, 400f),
+            ),
+        )
+    }
 }
 
 

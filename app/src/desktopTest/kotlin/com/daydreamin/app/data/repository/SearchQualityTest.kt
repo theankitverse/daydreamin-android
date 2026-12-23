@@ -58,7 +58,7 @@ class SearchQualityTest {
         Region.init("IN")
         YouTubeExtractorService.init(Region.country)
         val repo = MusicRepository()
-        val gate = Semaphore(3)
+        val gate = Semaphore(2)
         val lines = runBlocking {
             cases.map { c ->
                 async {

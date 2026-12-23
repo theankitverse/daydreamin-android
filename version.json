@@ -1,9 +1,9 @@
 {
-  "versionCode": 23,
-  "versionName": "1.8.1",
+  "versionCode": 24,
+  "versionName": "1.9.0",
   "url": "https://github.com/theankitverse/daydreamin-android/releases/latest",
-  "notes": "A new share screen with six card styles, links that open straight in Daydreamin, and a much bigger Your Year in Music.",
-  "apkUrl": "https://github.com/theankitverse/daydreamin-android/releases/download/v1.8.1/Daydreamin.apk",
-  "apkSize": 5248768,
-  "sha256": "ecfbec26489758a5f1f9c10fc192906d3966aa0fe5d4f265b942b1cd2bb6bb55"
+  "notes": "Songs play to the end, search finds what you mean, better mixes, and Vibe: say a mood, get a playlist.",
+  "apkUrl": "https://github.com/theankitverse/daydreamin-android/releases/download/v1.9.0/Daydreamin.apk",
+  "apkSize": 5314450,
+  "sha256": "5da4310b58e0f40bbb03e9e3be3f53ddeda571a9c42ea013593ec646d74eb8a0"
 }

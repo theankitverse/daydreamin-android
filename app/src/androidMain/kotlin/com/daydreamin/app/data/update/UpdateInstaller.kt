@@ -98,8 +98,7 @@ actual object UpdateInstaller {
         dir.listFiles()?.forEach { it.delete() } // never install a leftover from an earlier attempt
         val file = File(dir, "daydreamin-update.apk")
         _state.value = InstallState.Downloading(null)
-        client.newCall(Request.Builder().url(url).build()).execute().use { response ->
-            if (!response.isSuccessful) throw IOException("the download failed (HTTP ${response.code})")
+        ReleaseFallback.open(client, url).use { response ->
             val body = response.body ?: throw IOException("the download was empty")
             val total = body.contentLength().takeIf { it > 0 }
             var read = 0L

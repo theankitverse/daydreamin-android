@@ -368,9 +368,11 @@ object YouTubeExtractorService {
     }
 
     suspend fun search(query: String, limit: Int = 25): List<YtTrack> = withContext(Dispatchers.IO) {
-        runCatching { rawSearch(query, musicFilter = true).take(limit).mapNotNull { it.toYtTrack() } }
-            .onFailure { Log.e("YtExtract", "search($query) failed", it) }
-            .getOrDefault(emptyList())
+        val official = runCatching { rawSearch(query, musicFilter = true) }
+            .onFailure { Log.w("YtExtract", "search($query) without YouTube Music: ${it.message?.take(80)}") }.getOrDefault(emptyList())
+        // YouTube Music not answering: its songs are on YouTube too.
+        val found = official.ifEmpty { runCatching { rawSearch(query, musicFilter = false).filter { it.duration in 50..900 } }.onFailure { Log.e("YtExtract", "search($query) failed", it) }.getOrDefault(emptyList()) }
+        found.take(limit).mapNotNull { it.toYtTrack() }
     }
 
     /** Search results, and the spelling YouTube would have used if it thinks yours was off. */
@@ -477,10 +479,16 @@ object YouTubeExtractorService {
     }
 
     private fun rawSearch(query: String, musicFilter: Boolean): List<StreamInfoItem> {
+        if (musicFilter && System.currentTimeMillis() < musicRestsUntil) return emptyList()
         val filters = if (musicFilter) listOf(YoutubeSearchQueryHandlerFactory.MUSIC_SONGS) else emptyList()
         val handler = service.searchQHFactory.fromQuery(query, filters, "")
         val extractor = service.getSearchExtractor(handler)
-        extractor.fetchPage()
+        try {
+            extractor.fetchPage()
+        } catch (e: org.schabi.newpipe.extractor.exceptions.ExtractionException) {
+            if (musicFilter) musicRestsUntil = System.currentTimeMillis() + 60_000
+            throw e
+        }
         return extractor.initialPage.items.filterIsInstance<StreamInfoItem>()
     }
 

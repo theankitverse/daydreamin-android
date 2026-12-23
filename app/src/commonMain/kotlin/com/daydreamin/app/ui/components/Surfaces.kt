@@ -1,12 +1,18 @@
 package com.daydreamin.app.ui.components
 
+import kotlinx.coroutines.flow.filterIsInstance
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.collectLatest
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.interaction.PressInteraction
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -54,10 +60,19 @@ fun Modifier.pressable(
     onClick: () -> Unit,
 ): Modifier = composed {
     val interaction = remember { MutableInteractionSource() }
-    val pressed by interaction.collectIsPressedAsState()
-    val scale by animateFloatAsState(if (pressed) Motion.pressedScale else 1f, Motion.press(), label = "press")
+    val scale = remember { Animatable(1f) }
+    // Straight from the touches to the spring, nothing recomposed in between. Any release lets go: on a
+    // quick tap while the phone is busy, Compose can report two presses and one release, and counting
+    // them (as its own collectIsPressedAsState does) left what you tapped shrunk for good.
+    LaunchedEffect(interaction) {
+        interaction.interactions.filterIsInstance<PressInteraction>().map { it is PressInteraction.Press }.distinctUntilChanged().collectLatest { down ->
+            // A tap too quick to have shown still gives a little.
+            if (!down && scale.value > 0.985f) scale.animateTo(0.98f, tween(60))
+            scale.animateTo(if (down) Motion.pressedScale else 1f, Motion.press())
+        }
+    }
     this
-        .graphicsLayer { scaleX = scale; scaleY = scale }
+        .graphicsLayer { scaleX = scale.value; scaleY = scale.value }
         .pointerHoverIcon(PointerIcon.Hand)
         // With a mouse, right-click opens what long-press opens on a phone (the song menu).
         .then(if (onLongClick != null) Modifier.onSecondaryClick(onLongClick) else Modifier)

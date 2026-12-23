@@ -37,6 +37,8 @@ liquid-glass design. The same app runs on your phone and your computer.
 - **Make it yours:** your name, photo and an accent colour that lights up the whole app.
 - **Bring your playlists:** paste a YouTube, YouTube Music or Deezer link, or import from Spotify
   through Exportify.
+- **Vibe:** say a mood or a moment in a few words ("rainy night drive", "gym punjabi") and get a
+  playlist for it, built from what real playlists agree on and shaped by your taste.
 - **Share screen:** turn any song or playlist into a card in six styles, with your choice of
   colours and size. Shared links open straight in Daydreamin for anyone who has it.
 - **Your Year in Music:** your top songs and artists, your loudest month, a listening clock, a

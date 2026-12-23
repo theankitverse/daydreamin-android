@@ -1,7 +1,5 @@
 package com.daydreamin.app.ui.components
 
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
@@ -9,7 +7,6 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
@@ -25,24 +22,19 @@ fun EqualizerBars(
     color: Color,
     barCount: Int = 3,
 ) {
-    val bars = List(barCount) { index ->
-        val transition = rememberInfiniteTransition(label = "eq$index")
-        val duration = 420 + index * 160
-        val height by transition.animateFloat(
-            initialValue = 0.25f,
-            targetValue = if (playing) 1f else 0.25f,
-            animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = duration, easing = FastOutSlowInEasing),
-                repeatMode = RepeatMode.Reverse,
-            ),
-            label = "eqHeight$index",
-        )
-        height
-    }
+    // Only while playing: a paused indicator is a still picture, and mustn't keep the screen drawing.
+    val beat: androidx.compose.runtime.State<Float>? = if (!playing) null else rememberInfiniteTransition(label = "eq").animateFloat(
+        initialValue = 0f, targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(durationMillis = 2_400, easing = androidx.compose.animation.core.LinearEasing)),
+        label = "eqBeat",
+    )
 
     Canvas(modifier = modifier.size(16.dp)) {
         val barWidth = size.width / (barCount * 2 - 1)
-        bars.forEachIndexed { index, heightFraction ->
+        // Read here, in drawing: the bars move without anything being recomposed.
+        val t = beat?.value ?: 0f
+        repeat(barCount) { index ->
+            val heightFraction = 0.6f + 0.4f * kotlin.math.sin(2f * kotlin.math.PI.toFloat() * (t * (3 - index % 3 + 1) + index * 0.31f))
             val x = index * barWidth * 2 + barWidth / 2
             // Paused, the bars rest at uneven heights (a still equalizer) rather than shrinking to
             // three dots — dots next to a row's "⋯" button read as a second menu.

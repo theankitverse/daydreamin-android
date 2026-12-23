@@ -56,7 +56,7 @@ actual object UpdateInstaller {
                 opener(file)
             }.onFailure { e ->
                 Log.w(TAG, "update failed", e)
-                _state.value = InstallState.Failed(e.message ?: "The update couldn't be downloaded.")
+                _state.value = InstallState.Failed(e.message?.replaceFirstChar { it.uppercase() }?.let { if (it.endsWith(")")) "$it. Try again in a moment." else it } ?: "The update couldn't be downloaded.")
             }
         }
     }
@@ -67,8 +67,7 @@ actual object UpdateInstaller {
         val target = File(dir, name)
         val partial = File(dir, "$name.part")
         try {
-        client.newCall(Request.Builder().url(download.url).build()).execute().use { response ->
-            if (!response.isSuccessful) throw IOException("The download failed (HTTP ${response.code}). Try again in a moment.")
+        ReleaseFallback.open(client, download.url).use { response ->
             val body = response.body ?: throw IOException("The download came back empty.")
             val total = download.size.takeIf { it > 0 } ?: body.contentLength()
             val digest = MessageDigest.getInstance("SHA-256")

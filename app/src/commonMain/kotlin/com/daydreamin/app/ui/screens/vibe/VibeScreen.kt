@@ -196,7 +196,7 @@ private fun VibeScreen(onClose: () -> Unit) {
         },
         contentAlignment = Alignment.TopCenter,
     ) {
-        Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding().widthIn(max = 640.dp)) {
+        Column(Modifier.widthIn(max = 640.dp).fillMaxSize().safeDrawingPadding().imePadding()) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Circle(Icons.Rounded.Close, "Close", onClose)
                 Spacer(Modifier.weight(1f))

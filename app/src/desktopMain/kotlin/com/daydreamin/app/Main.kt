@@ -120,7 +120,11 @@ fun main(args: Array<String>) {
     com.daydreamin.app.system.SystemMedia.start()
     com.daydreamin.app.system.DesktopLinks.start(dataDir, args)
     // A development run (no version) never offers updates.
-    if (AppInfo.versionCode > 0) com.daydreamin.app.data.update.UpdateChecker.start(AppGraph.prefs, AppGraph.appScope)
+    if (AppInfo.versionCode > 0) {
+        com.daydreamin.app.data.update.UpdateChecker.start(AppGraph.prefs, AppGraph.appScope)
+        // A computer's app can stay open for days: keep looking.
+        AppGraph.appScope.launch { while (true) { kotlinx.coroutines.delay(60 * 60_000L); com.daydreamin.app.data.update.UpdateChecker.recheckIfStale(AppGraph.appScope) } }
+    }
     AppGraph.startHomeFeed()
 
     // --play "<search>" (for development): starts with something playing.

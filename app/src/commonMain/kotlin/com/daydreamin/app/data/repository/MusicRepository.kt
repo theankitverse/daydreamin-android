@@ -18,6 +18,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.withTimeoutOrNull
 import com.daydreamin.app.data.Region
+import com.daydreamin.app.platform.Log
 import kotlinx.coroutines.withContext
 
 /**
@@ -81,7 +82,9 @@ class MusicRepository {
                 clips.take(2).map { v -> background.async { runCatching { YouTubeExtractorService.searchSongs(cleanVideoTitle(v.title).take(60)).tracks.take(1) }.getOrDefault(emptyList()) } }.awaitAll().flatten()
             }.orEmpty()
 
+            val gathered = System.currentTimeMillis() - started
             val ranked = SearchRanking.rank(asked, official, stored?.getOrNull().orEmpty(), clips, spelled, lyricHits)
+            Log.d("Search", "'$asked': ${ranked.size} songs in ${System.currentTimeMillis() - started}ms (sources ${gathered}ms: ${official.size} official${if (answered) "" else ", not answering"}, ${clips.size} videos, ${stored?.getOrNull()?.size ?: "no"} iTunes)")
             // Nothing at all because nothing could be reached is an error, not "no such song".
             if (ranked.isEmpty()) throw songs?.exceptionOrNull() ?: seen?.exceptionOrNull() ?: if (songs == null && seen == null) java.io.IOException("search timed out") else return@safeCall emptyList()
             if (answered && seen?.isSuccess == true && ranked.isNotEmpty()) synchronized(searches) { searches[key] = System.currentTimeMillis() to ranked }

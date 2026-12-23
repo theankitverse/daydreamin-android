@@ -17,6 +17,7 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -240,24 +241,32 @@ private fun LyricRow(line: LyricLine, isActive: Boolean, isPast: Boolean, depth:
             }
             .then(if (blur > 0.2.dp) Modifier.blur(blur, androidx.compose.ui.draw.BlurredEdgeTreatment.Unbounded) else Modifier),
     ) {
-        if (line.text.isEmpty()) BreathingDots(isActive) else Text(line.text, style = LyricStyle, color = Color.White)
+        if (line.text.isEmpty()) { if (isActive) BreathingDots() else RestingDots() } else Text(line.text, style = LyricStyle, color = Color.White)
     }
 }
 
 /** An instrumental break: three dots that breathe while the music plays on without words. */
 @Composable
-private fun BreathingDots(isActive: Boolean) {
+private fun BreathingDots() {
     val t = rememberInfiniteTransition(label = "dots")
     Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.height(35.dp), verticalAlignment = Alignment.CenterVertically) {
         repeat(3) { i ->
-            val s by t.animateFloat(
+            val s = t.animateFloat(
                 initialValue = 0.7f,
-                targetValue = if (isActive) 1.15f else 0.7f,
+                targetValue = 1.15f,
                 animationSpec = infiniteRepeatable(tween(900, delayMillis = i * 180), RepeatMode.Reverse),
                 label = "dot$i",
             )
-            Box(Modifier.size(11.dp).graphicsLayer { scaleX = s; scaleY = s }.clip(CircleShape).glass(CircleShape, Glass.Frosted, tint = Color.White.copy(alpha = 0.7f)))
+            Box(Modifier.size(11.dp).graphicsLayer { scaleX = s.value; scaleY = s.value }.clip(CircleShape).glass(CircleShape, Glass.Frosted, tint = Color.White.copy(alpha = 0.7f)))
         }
+    }
+}
+
+/** The same dots on every other break in the song: still, so only the one being sung through is drawn again and again. */
+@Composable
+private fun RestingDots() {
+    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.height(35.dp), verticalAlignment = Alignment.CenterVertically) {
+        repeat(3) { Box(Modifier.size(11.dp).graphicsLayer { scaleX = 0.7f; scaleY = 0.7f }.clip(CircleShape).background(Color.White.copy(alpha = 0.7f))) }
     }
 }
 
