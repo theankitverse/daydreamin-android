@@ -69,10 +69,21 @@ class PlayerIntegrationTest {
         val song = results.first()
         log("searched: ${results.size} songs, playing '${song.title}'")
 
+        // 0. The song you picked is the song that plays, even when its own upload is blocked behind an
+        // age check (this one is): it used to play another song by the same artist under this one's name.
+        val blocked = Song(id = "kNCqgNnd2co", title = "Nanchaku", artist = "Seedhe Maut", duration = 194, videoId = "kNCqgNnd2co")
+        PlayerController.playSong(blocked)
+        waitFor("the blocked song to play", 30_000) { meta.currentSong?.playId == blocked.playId && meta.isPlaying && !meta.isBuffering && position > 300 }
+        val length = PlayerController.progress.value.durationMs / 1000
+        log("0. Nanchaku plays, ${length}s long")
+        assertTrue(length in 185..205, "the right recording (${length}s)")
+        val words = runBlocking { AppGraph.repository.lyrics("Anuv Jain", "Inaam", 238) }.getOrThrow()
+        assertTrue(words.syncedLyrics != null, "lyrics timed to this recording")
+
         // 1. Start
         val tapped = System.currentTimeMillis()
         PlayerController.playSong(song)
-        val firstSound = waitFor("audio to start", 20_000) { meta.isPlaying && position > 300 }
+        val firstSound = waitFor("audio to start", 20_000) { meta.currentSong?.playId == song.playId && meta.streamQuality != null && meta.isPlaying && position > 300 }
         log("1. start: first sound after ${firstSound}ms (${meta.streamQuality})")
         assertTrue(meta.streamQuality.orEmpty().contains("OPUS", ignoreCase = true), "plays Opus: ${meta.streamQuality}")
         val p0 = position; Thread.sleep(3_000); val p1 = position

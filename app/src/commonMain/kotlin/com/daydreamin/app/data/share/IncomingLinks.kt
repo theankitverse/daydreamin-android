@@ -40,7 +40,7 @@ object IncomingLinks {
                 val cover = "https://i.ytimg.com/vi/${link.id}/hqdefault.jpg"
                 Song(id = link.id, title = link.title, artist = link.artist, cover = cover, coverXl = cover, videoId = link.id)
             } else YouTubeExtractorService.resolveVideoId(link.id).track?.toSong()
-        is SharedLink.Search -> YouTubeExtractorService.search(link.query, limit = 1).firstOrNull()?.toSong()
+        is SharedLink.Search -> AppGraph.repository.smartSearch(link.query).getOrThrow().firstOrNull()
         SharedLink.App -> null
     }
 }

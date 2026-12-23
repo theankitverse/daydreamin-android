@@ -28,6 +28,24 @@ class SearchRankingTest {
         assertEquals("Kesariya", SearchRanking.rank("kesarya", listOf(yt("Something Else", "X"), yt("Kesariya", "Arijit Singh")), emptyList(), emptyList()).first().title)
     }
 
+    @Test fun `what was typed beats what YouTube thinks was meant`() {
+        val r = SearchRanking.rank(
+            "nanchaku", listOf(yt("Nanchaku", "Seedhe Maut"), yt("Chapatsu Hakusho", "Nunchaku"), yt("Shita Uchi", "Nunchaku"), yt("Sports", "Nunchaku"), yt("Nunchaku", "Rey")),
+            emptyList(), listOf(yt("Seedhe Maut - 'Nanchaku' ft MC STAN | Azadi Records", "Seedhe Maut", 43_000_000)), corrected = "nunchaku",
+        )
+        assertEquals("Seedhe Maut", r.first().artist)
+    }
+
+    @Test fun `only the same song stands in for a song`() {
+        fun fits(title: String, channel: String, s: Int) = SearchRanking.standsInFor("Nanchaku", "Seedhe Maut", 194, yt(title, channel, seconds = s)) > 0
+        assertTrue(fits("Seedhe Maut - 'Nanchaku' ft MC STΔN | Azadi Records", "Seedhe Maut", 198))
+        assertTrue(fits("Seedhe Maut - 'Nanchaku' ft MC STΔN LYRICS", "MyLyrics", 194))
+        listOf(Triple("NAMUNA", "Seedhe Maut", 108), Triple("KODAK", "King", 363), Triple("Seedhe Maut 'Nanchaku' Reaction", "AFAIK", 200), Triple("Seedhe Maut - 'Nanchaku' LIVE", "Exclusive", 200),
+            Triple("Seedhe Maut - Nanchaku (Behind The Scenes)", "Azadi Records", 190), Triple("Nanchaku", "JAZZY NANU", 128), Triple("Nunchaku", "Rey", 190), Triple("Seedhe Maut Nanchaku", "X", 61))
+            .forEach { (a, b, c) -> assertTrue(!fits(a, b, c), "$a by $b") }
+        assertTrue(SearchRanking.standsInFor("Kesariya (From \"Brahmastra\")", "Pritam, Arijit Singh & Amitabh Bhattacharya", 268, yt("Kesariya - Brahmāstra | Ranbir Kapoor | Pritam | Arijit Singh", "Sony Music India", seconds = 290)) > 0)
+    }
+
     @Test fun `a song only YouTube has is found too`() {
         val r = SearchRanking.rank("pahadi mashup dj ravi", listOf(yt("Pahadi", "Other")), emptyList(), listOf(yt("Pahadi Mashup | DJ Ravi", "DJ Ravi", 800_000)))
         assertEquals("DJ Ravi", r.first().artist)

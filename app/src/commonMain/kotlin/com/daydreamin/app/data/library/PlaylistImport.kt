@@ -145,7 +145,7 @@ object PlaylistImport {
             if (failures >= 3) break
             val result = AppGraph.repository.catalogSearch("${song.artist} ${song.title}")
             if (result.isFailure) failures++
-            result.getOrNull()?.firstOrNull()?.artworkUrl?.takeIf { it.isNotBlank() }?.let { found[song.playId] = it }
+            result.getOrNull()?.firstOrNull { com.daydreamin.app.data.repository.SearchRanking.sameSong(song.title, song.artist, it.title, it.artist) }?.artworkUrl?.takeIf { it.isNotBlank() }?.let { found[song.playId] = it }
             if (found.size >= 10 || index == missing.lastIndex) { saveCovers(playlistId, found); found.clear() }
             delay(400) // iTunes allows about 20 searches a minute per address before it starts refusing
         }

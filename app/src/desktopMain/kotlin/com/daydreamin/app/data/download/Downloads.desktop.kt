@@ -119,9 +119,7 @@ actual object Downloads {
 
     private suspend fun fetch(song: Song) {
         try {
-            val videoId = song.videoId?.takeIf { it.isNotBlank() }
-                ?: AppGraph.repository.resolveStream(song).getOrNull()?.videoId
-                ?: throw IllegalStateException("couldn't find it on YouTube")
+            val videoId = AppGraph.repository.resolveStream(song).getOrThrow().videoId
             val stored = song.copy(videoId = videoId)
             val stream = YouTubeExtractorService.resolveVideoId(videoId)
             val source = HttpByteSource(stream.streamUrl)

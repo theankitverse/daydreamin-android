@@ -775,7 +775,7 @@ actual object PlayerController {
             // means that if YouTube ever actually serves a different encoding for the same
             // video later, the key changes too and we safely re-fetch instead of risking
             // stitching mismatched cached bytes onto a differently-encoded stream.
-            .setCustomCacheKey("${song.videoId ?: song.playId}_${resolved.bitrateKbps}_${resolved.codec}")
+            .setCustomCacheKey("v2_${resolved.videoId}_${resolved.bitrateKbps}_${resolved.codec}")
             .setMediaMetadata(metadataFor(song))
             .build()
 

@@ -29,6 +29,11 @@ class SearchQualityTest {
         Case("channa mereya", "channa mereya", "arijit", "pritam"), Case("apna bana le", "apna bana le", "arijit", "sachin"),
         Case("raataan lambiyan", "raataan lambiyan", "jubin", "tanishk"), Case("softly", "softly", "aujla"),
         Case("namo namo", "namo namo", "amit trivedi"), Case("zaalima", "zaalima", "arijit", "pritam", "harshdeep"),
+        // names YouTube wants to respell, or that many songs share
+        Case("nanchaku", "nanchaku", "seedhe"), Case("namastute", "namastute", "seedhe"), Case("swah", "swah", "seedhe"), Case("khatta flow", "khatta flow", "seedhe"), Case("baller", "baller", "shubh"),
+        Case("cheques", "cheques", "shubh"), Case("no love", "no love", "shubh"), Case("jhol", "jhol", "maanu"), Case("husn", "husn", "anuv"), Case("inaam", "inaam", "anuv"), Case("tauba tauba", "tauba tauba", "aujla"),
+        Case("millionaire", "millionaire", "honey"), Case("52 bars", "52 bars", "aujla"), Case("sahiba", "sahiba", "rikhari", "jasleen"), Case("summer high", "summer high", "dhillon"), Case("tu hai kahan", "tu hai kahan", "aur"),
+        Case("pasoori", "pasoori", "sethi", "shae"), Case("maan meri jaan", "maan meri jaan", "king"), Case("basti ka hasti", "basti ka hasti", "stan"), Case("mirchi", "mirchi", "divine"),
         // typing and spelling
         Case("shape of yuo", "shape of you", "sheeran"), Case("blindng lights", "blinding lights", "weeknd"), Case("kesarya", "kesariya", "arijit", "pritam"),
         Case("chana mereya", "channa mereya", "arijit", "pritam"), Case("ratan lambiya", "raataan lambiyan", "jubin", "tanishk"), Case("beliver", "believer", "imagine"),

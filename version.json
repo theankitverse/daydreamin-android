@@ -1,9 +1,9 @@
 {
-  "versionCode": 24,
-  "versionName": "1.9.0",
+  "versionCode": 25,
+  "versionName": "1.9.1",
   "url": "https://github.com/theankitverse/daydreamin-android/releases/latest",
-  "notes": "Songs play to the end, search finds what you mean, better mixes, and Vibe: say a mood, get a playlist.",
-  "apkUrl": "https://github.com/theankitverse/daydreamin-android/releases/download/v1.9.0/Daydreamin.apk",
-  "apkSize": 5314450,
-  "sha256": "5da4310b58e0f40bbb03e9e3be3f53ddeda571a9c42ea013593ec646d74eb8a0"
+  "notes": "The song you tap is the song that plays, search trusts what you type, and lyrics stay in time.",
+  "apkUrl": "https://github.com/theankitverse/daydreamin-android/releases/download/v1.9.1/Daydreamin.apk",
+  "apkSize": 5320293,
+  "sha256": "a1b9f3f866a9b214b3c0cf98e5a44c205751eb32dfee5f1f5d95abf7181a44b3"
 }

@@ -1,5 +1,8 @@
 package com.daydreamin.app.ui.screens.lyrics
 
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.delay
+import com.daydreamin.app.player.PlayerController
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.daydreamin.app.AppGraph
@@ -43,7 +46,7 @@ class LyricsViewModel : ViewModel() {
         cache[key]?.takeIf { !force }?.let { _state.value = it; return }
         _state.value = LyricsUiState(loading = true)
         job = viewModelScope.launch {
-            val result = repo.lyrics(artist, title).fold(
+            val result = repo.lyrics(artist, title, secondsOf(artist, title)).fold(
                 onSuccess = { res ->
                     val synced = res.syncedLyrics?.let(::parseLrc).orEmpty()
                     LyricsUiState(
@@ -63,6 +66,14 @@ class LyricsViewModel : ViewModel() {
         }
     }
 
+    /** How long the audio really is, once it's loaded (a catalog's own figure can be for another version). */
+    private suspend fun secondsOf(artist: String, title: String): Int {
+        fun current() = PlayerController.meta.value.takeIf { it.currentSong?.artist == artist && it.currentSong?.title == title }
+        withTimeoutOrNull(5_000) { while (current()?.let { it.isBuffering || PlayerController.progress.value.durationMs <= 0 } == true) delay(100) }
+        val playing = current() ?: return 0
+        return (PlayerController.progress.value.durationMs / 1000).toInt().takeIf { it > 0 } ?: playing.currentSong?.duration ?: 0
+    }
+
     fun retry() {
         val key = loadedFor ?: return
         val (artist, title) = key.split("|", limit = 2)
@@ -70,13 +81,15 @@ class LyricsViewModel : ViewModel() {
     }
 
     private fun parseLrc(lrc: String): List<LyricLine> {
-        val regex = Regex("""\[(\d{2}):(\d{2})[.:](\d{2,3})]""")
-        val lines = lrc.lines().mapNotNull { line ->
-            val match = regex.find(line) ?: return@mapNotNull null
-            val (min, sec, frac) = match.destructured
-            val ms = min.toLong() * 60_000 + sec.toLong() * 1000 + frac.padEnd(3, '0').take(3).toLong()
-            // Empty timestamped lines mark instrumental breaks — keep them as breaks.
-            LyricLine(ms, line.substring(match.range.last + 1).trim())
+        val stamp = Regex("""\[(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?]""")
+        // A chorus can carry several times on one line: it's sung at each of them.
+        val lines = lrc.lines().flatMap { line ->
+            val stamps = stamp.findAll(line).toList()
+            val text = if (stamps.isEmpty()) "" else line.substring(stamps.last().range.last + 1).trim()
+            stamps.map { m ->
+                val (min, sec, frac) = m.destructured
+                LyricLine(min.toLong() * 60_000 + sec.toLong() * 1000 + frac.ifEmpty { "0" }.padEnd(3, '0').toLong(), text)
+            }
         }.sortedBy { it.timeMs }
         // Collapse runs of breaks, drop leading/trailing ones (the outro needs no dots).
         val collapsed = mutableListOf<LyricLine>()

@@ -142,10 +142,15 @@ class MusicRepository {
             val direct = runCatching { YouTubeExtractorService.resolveVideoId(videoId) }
             if (direct.isSuccess) return@safeCall direct.getOrThrow()
         }
-        YouTubeExtractorService.resolveForSong(song.artist, song.title)
+        YouTubeExtractorService.resolveForSong(song.artist, song.title, song.duration, not = videoId)
     }
 
-    suspend fun lyrics(artist: String, title: String): Result<LyricsResponse> = safeCall {
+    /**
+     * Lyrics for this recording: [seconds] is how long it is. The same song's album, film and video
+     * versions are timed differently, so timed lyrics are only used when they were made for one of
+     * the same length; otherwise the words are shown without following along.
+     */
+    suspend fun lyrics(artist: String, title: String, seconds: Int = 0): Result<LyricsResponse> = safeCall {
         val cleanArtist = normalizeForLyrics(artist)
         val cleanTitle = normalizeForLyrics(title)
         // YouTube-sourced songs (Up Next, search-via-YouTube) often carry a noisy "artist" —
@@ -167,21 +172,24 @@ class MusicRepository {
         // the caller shows "you're offline" instead of the misleading "this song has no lyrics".
         var failures = 0
         var lastFailure: Throwable? = null
+        val found = mutableListOf<LrcLibEntry>()
+        fun gap(e: LrcLibEntry) = if (seconds > 0 && e.duration > 0) kotlin.math.abs(e.duration - seconds) else 0.0
+        fun timed() = found.filter { !it.syncedLyrics.isNullOrBlank() && gap(it) <= LYRICS_DRIFT_S }.minByOrNull { gap(it) }
         for (attempt in attempts) {
             val results = runCatching { attempt() }.getOrElse { failures++; lastFailure = it; emptyList() }
-            results.firstOrNull { !it.syncedLyrics.isNullOrBlank() }?.let {
-                return@safeCall LyricsResponse(it.syncedLyrics, it.plainLyrics)
-            }
-            results.firstOrNull { !it.plainLyrics.isNullOrBlank() }?.let {
-                return@safeCall LyricsResponse(null, it.plainLyrics)
-            }
+            found += results.filter { it.trackName.isBlank() || SearchRanking.sameSong(title, artist, it.trackName, it.artistName) }
+            timed()?.let { return@safeCall LyricsResponse(it.syncedLyrics, it.plainLyrics) }
         }
+        // None timed to this recording: the nearest one's words.
+        found.sortedBy { gap(it) }.firstNotNullOfOrNull { e ->
+            e.plainLyrics?.takeIf { it.isNotBlank() } ?: e.syncedLyrics?.replace(Regex("""\[[0-9:.]+]\s*"""), "")?.takeIf { it.isNotBlank() }
+        }?.let { return@safeCall LyricsResponse(null, it) }
 
         val directResult = runCatching { lrcLib.get(cleanArtist, cleanTitle) }
         if (directResult.isFailure && directResult.exceptionOrNull() is java.io.IOException && failures == attempts.size) {
             throw directResult.exceptionOrNull() ?: lastFailure!!
         }
-        val direct = directResult.getOrNull()
+        val direct = directResult.getOrNull()?.let { if (gap(it) <= LYRICS_DRIFT_S) it else it.copy(syncedLyrics = null) }
         if (direct != null && (!direct.syncedLyrics.isNullOrBlank() || !direct.plainLyrics.isNullOrBlank())) {
             return@safeCall LyricsResponse(direct.syncedLyrics, direct.plainLyrics)
         }
@@ -190,6 +198,8 @@ class MusicRepository {
     }
 
     private companion object {
+        /** Timed lyrics this many seconds longer or shorter than the song are for another recording. */
+        const val LYRICS_DRIFT_S = 4.0
         const val SEARCH_KEEP_MS = 15 * 60_000L
         /** How long each catalog gets before the search goes on without it. */
         const val PATIENCE_MS = 1_800L

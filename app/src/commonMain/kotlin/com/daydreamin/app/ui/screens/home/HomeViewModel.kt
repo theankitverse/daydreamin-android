@@ -112,7 +112,7 @@ class HomeViewModel : ViewModel() {
     private fun prefetchTop(songs: List<Song>) {
         viewModelScope.launch {
             songs.take(3).forEachIndexed { index, song ->
-                song.videoId?.let(YouTubeExtractorService::prefetch) ?: YouTubeExtractorService.prefetchSong(song.artist, song.title)
+                song.videoId?.let(YouTubeExtractorService::prefetch) ?: YouTubeExtractorService.prefetchSong(song.artist, song.title, song.duration)
                 if (index == 0) PlayerController.warmUp(song)
                 delay(250)
             }

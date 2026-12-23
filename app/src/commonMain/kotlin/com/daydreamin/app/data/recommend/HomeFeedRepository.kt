@@ -240,7 +240,7 @@ class HomeFeedRepository {
     private suspend fun mixFor(seed: Seed, exclude: Set<String>): List<Song> {
         val song = seed.song
         val videoId = song.videoId?.takeIf { it.isNotBlank() }
-            ?: app.repository.smartSearch("${song.artist} ${song.title}").getOrNull()?.firstNotNullOfOrNull { it.videoId }
+            ?: app.repository.smartSearch("${song.artist} ${song.title}").getOrNull()?.firstOrNull { it.videoId != null && com.daydreamin.app.data.repository.SearchRanking.sameSong(song.title, song.artist, it.title, it.artist) }?.videoId
                 ?.also { TasteProfile.rememberVideoId(song, it) }
             ?: return emptyList()
         return runCatching {

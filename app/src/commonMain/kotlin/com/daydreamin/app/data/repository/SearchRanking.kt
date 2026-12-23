@@ -84,6 +84,53 @@ object SearchRanking {
     /** The title itself: no "(From …)", no "feat. …". */
     private fun core(title: String): String = fold(title.replace(BRACKETS, " ").replace(FEATURING, "")).ifEmpty { fold(title) }
 
+    // ---- the same song, from another upload
+
+    /**
+     * How well an upload can stand in for a song whose own one won't play: 0 if it isn't that song,
+     * higher is closer. The title has to be all there, by the same artist, the same version, and about
+     * the same length: a different song by the right artist is worse than none.
+     */
+    fun standsInFor(title: String, artist: String, seconds: Int, upload: YtTrack): Double {
+        val wanted = core(title)
+        val around = withLofi(fold(upload.title))
+        val aroundWords = words(around)
+        val versions = versionsIn(fold(title))
+        if (versionsIn(around) != versions || (NOT_THE_SONG.containsMatchIn(around) && !NOT_THE_SONG.containsMatchIn(fold(title)))) return 0.0
+        val wantedWords = words(wanted)
+        if (nonLatin(title) != nonLatin(upload.title)) {
+            // The same title in another script can't be compared: the artist and a matching length have to do.
+            val credited = words(fold(artist)).any { p -> p.text.length >= 3 && p.text !in COMMON_NAMES && aroundWords.any { it.text == p.text } || fold(upload.artist).replace(" ", "").contains(p.text) && p.text.length >= 4 && p.text !in COMMON_NAMES }
+            return if (credited && seconds > 0 && kotlin.math.abs(upload.durationSeconds - seconds) <= 3) 1.0 else 0.0
+        }
+        if (wantedWords.isEmpty() || !wantedWords.all { w -> aroundWords.any { fit(w, it, false) >= 0.93 } }) return 0.0
+        // What the upload itself is called, once artist names and clutter are off, mustn't be a longer, different title.
+        val credits = words(fold(artist) + " " + fold(upload.artist)).map { it.text }.toSet()
+        val own = words(core(upload.toSong().title)).filter { it.text !in FILLER && it.text !in credits }
+        val stray = own.count { o -> wantedWords.none { fit(it, o, false) >= 0.8 } }
+        val people = words(fold(artist)).filter { it.text.length >= 3 && it.text !in COMMON_NAMES }
+        val channel = fold(upload.artist).replace(" ", "")
+        val byThem = people.isEmpty() || people.any { p -> aroundWords.any { it.text == p.text } || p.text in channel }
+        val gap = if (seconds > 0 && upload.durationSeconds > 0) kotlin.math.abs(upload.durationSeconds - seconds) else null
+        if (upload.durationSeconds in 1..44 && (seconds == 0 || seconds >= 60)) return 0.0
+        if (gap != null && gap > maxOf(25, seconds / 8)) return 0.0
+        // Not their name on it: only if everything else says it's the same recording.
+        if (!byThem && !(gap != null && gap <= 3 && stray == 0)) return 0.0
+        if (stray > 3 && (gap == null || gap > 6)) return 0.0
+        return 2.0 - 0.15 * stray - (gap?.let { it / 25.0 } ?: 0.4) + 0.5 * fame(upload.viewCount) + (if (byThem) 0.5 else 0.0)
+    }
+    private val NOT_THE_SONG = Regex("\\b(behind the scenes|making of|bts|explained|review|interview|breakdown|whatsapp|full album|dance|choreography|tutorial|drum|guitar|piano)\\b")
+
+    /** Whether [foundTitle] by [foundArtist] names the same song (any recording of it). */
+    fun sameSong(title: String, artist: String, foundTitle: String, foundArtist: String): Boolean {
+        if (nonLatin(title) != nonLatin(foundTitle)) return words(fold(artist)).any { p -> p.text.length >= 3 && p.text !in COMMON_NAMES && p.text in fold(foundArtist) }
+        val a = words(core(title)); val b = words(core(foundTitle) + " " + fold(foundTitle))
+        if (a.isEmpty() || !a.all { w -> b.any { fit(w, it, false) >= 0.8 } }) return false
+        val people = words(fold(artist)).filter { it.text.length >= 3 && it.text !in COMMON_NAMES }
+        val credited = fold("$foundArtist $foundTitle")
+        return people.isEmpty() || people.any { it.text in credited || it.text in credited.replace(" ", "") }
+    }
+
     // ---- entries
 
     private class Entry(val song: Song, val ytRank: Int?, val itunesRank: Int?, val album: String = "") {
@@ -123,7 +170,7 @@ object SearchRanking {
      */
     fun rank(query: String, music: List<YtTrack>, itunes: List<Song>, videos: List<YtTrack>, corrected: String? = null, lyricHits: List<YtTrack> = emptyList()): List<Song> {
         val lyrics = looksLikeLyrics(query)
-        val asks = listOfNotNull(query, corrected?.takeIf { fold(it) != fold(query) }).map { Ask(it) }
+        val typed = Ask(query)
         val groups = mutableListOf<Group>()
         fun add(e: Entry) { groups.firstOrNull { it.takes(e) }?.entries?.add(e) ?: groups.add(Group(e)) }
         lyricHits.forEachIndexed { i, t -> add(Entry(t.toSong(), i, null)) }
@@ -140,7 +187,7 @@ object SearchRanking {
                 val l = g.lead
                 l.versions == versions && l.core.isNotEmpty() && " ${l.core} " in title && (
                     l.artistWords.any { a -> a.text.length >= 3 && a.text !in COMMON_NAMES && l.coreWords.none { it.text == a.text } && " ${a.text} " in around } ||
-                        g.entries.any { e -> e.albumWords.any { w -> w.text.length >= 4 && w.text !in FILLER && l.coreWords.none { it.text == w.text } && " ${w.text} " in title } }
+                        g.entries.any { e -> e.albumWords.any { w -> w.text.length >= 4 && w.text !in FILLER && l.coreWords.none { it.text == w.text } && " ${w.text} " in title } && v.toSong().artist == cleanChannelName(v.artist) }
                     )
             }
             // Of several that fit ("Hello" and "Hello Hello"), the fullest title is the one.
@@ -151,13 +198,27 @@ object SearchRanking {
             } else loose += rank to v
         }
 
+        // YouTube's idea of the right spelling is a guess ("nanchaku" isn't "nunchaku"): it only counts when
+        // nothing well known is called what was actually typed.
+        val typedCore = core(query)
+        val meantIt = groups.any { g -> g.views >= 300_000 && g.entries.any { it.core == typedCore } } || loose.any { (_, v) -> v.viewCount >= 1_000_000 && core(v.toSong().title) == typedCore }
+        val respelled = corrected?.takeIf { fold(it) != fold(query) && !meantIt }?.let { Ask(it) }
+        fun fits(e: Entry, wantsArtist: Boolean) = maxOf(typed.relevance(e, wantsArtist), 0.94 * (respelled?.relevance(e, wantsArtist) ?: 0.0))
+
         // "arijit singh": most of the official results are by who you typed, so you want their songs.
-        val byThem = music.take(10).count { t -> asks.any { it.isArtist(Entry(t.toSong(), 0, null)) } }
-        val wantsArtist = music.isNotEmpty() && byThem >= minOf(10, music.size) * 0.4
+        val asked = respelled ?: typed
+        val byThem = music.take(10).count { t -> Entry(t.toSong(), 0, null).let { typed.isArtist(it, 0.93) || asked.isArtist(it, 0.93) } }
+        // …unless the name is better known as a song: "Inaam" is Anuv Jain's, not a request for a singer called Inaam.
+        val asSong = maxOf(
+            groups.filter { g -> g.entries.any { it.core == typedCore } && !typed.isArtist(g.lead, 0.93) }.maxOfOrNull { it.views } ?: 0,
+            loose.filter { (_, v) -> v.durationSeconds in 60..600 && versionsIn(fold(v.title)).isEmpty() && (core(v.toSong().title) + " ").startsWith("$typedCore ") && !typed.isArtist(Entry(v.toSong(), null, null), 0.93) }.maxOfOrNull { it.second.viewCount } ?: 0,
+        )
+        val asArtist = groups.filter { typed.isArtist(it.lead, 0.93) }.maxOfOrNull { it.views } ?: 0
+        val wantsArtist = music.isNotEmpty() && byThem >= minOf(10, music.size) * 0.4 && !(asSong >= 300_000 && asSong > asArtist)
 
         class Ranked(val song: Song, val relevance: Double, val score: Double)
         val known = groups.map { g ->
-            val relevance = g.entries.take(6).maxOf { e -> asks.maxOf { it.relevance(e, wantsArtist) } }
+            val relevance = g.entries.take(6).maxOf { fits(it, wantsArtist) }
                 .let { r -> if (lyrics && (g.videoRank != null || g.entries.any { it.ytRank != null && it.ytRank < 3 })) maxOf(r, 0.6) else r }
             val yt = g.entries.mapNotNull { it.ytRank }.minOrNull()
             val it2 = g.entries.mapNotNull { it.itunesRank }.minOrNull()
@@ -167,7 +228,7 @@ object SearchRanking {
         val uploads = loose.mapNotNull { (rank, v) ->
             if (v.durationSeconds !in 50..1_200) return@mapNotNull null
             val e = Entry(v.toSong(), null, null)
-            val relevance = asks.maxOf { it.relevance(Entry(v.toSong().copy(title = v.title), null, null), false) }.let { if (lyrics) maxOf(it, 0.5) else it }
+            val relevance = fits(Entry(v.toSong().copy(title = v.title), null, null), false).let { if (lyrics) maxOf(it, 0.5) else it }
             if (relevance < 0.6 && !lyrics) return@mapNotNull null
             Ranked(e.song, relevance, 0.7 * relevance.pow(1.6) * (0.6 + 1.5 * fame(v.viewCount) + 0.5 * near(rank)))
         }
@@ -200,7 +261,7 @@ object SearchRanking {
         private val all = words(folded)
         private val typed = all.filter { it.text !in FILLER }.ifEmpty { all }
 
-        fun isArtist(e: Entry): Boolean = typed.isNotEmpty() && typed.withIndex().all { (i, w) -> e.artistWords.any { fit(w, it, i == typed.lastIndex) >= 0.8 } }
+        fun isArtist(e: Entry, atLeast: Double = 0.88): Boolean = typed.isNotEmpty() && typed.withIndex().all { (i, w) -> e.artistWords.any { fit(w, it, i == typed.lastIndex) >= atLeast } }
 
         fun relevance(e: Entry, wantsArtist: Boolean): Double {
             if (typed.isEmpty()) return 0.0

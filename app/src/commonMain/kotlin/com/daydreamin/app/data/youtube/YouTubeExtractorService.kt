@@ -135,14 +135,14 @@ object YouTubeExtractorService {
     }
 
     /** Fire-and-forget warm-up for an iTunes-sourced song with no known video id yet — e.g. the top of a freshly loaded list. */
-    fun prefetchSong(artist: String, title: String) {
-        val key = songKey(artist, title)
+    fun prefetchSong(artist: String, title: String, seconds: Int = 0) {
+        val key = songKey(artist, title) + (if (seconds > 0) "|$seconds" else "")
         val known = songKeyToVideoId[key]
         if (known != null) {
             prefetch(known)
             return
         }
-        backgroundScope.launch { runCatching { resolveForSong(artist, title) } }
+        backgroundScope.launch { runCatching { resolveForSong(artist, title, seconds) } }
     }
 
     /** Drops any cached stream for this song so the next resolve extracts a fresh URL — for when a
@@ -150,7 +150,7 @@ object YouTubeExtractorService {
      *  Covers both the song's own [videoId] and whatever id an artist/title search mapped it to. */
     fun invalidateStream(artist: String, title: String, videoId: String?) {
         videoId?.let { cache.remove(it) }
-        songKeyToVideoId[songKey(artist, title)]?.let { cache.remove(it) }
+        songKey(artist, title).let { base -> songKeyToVideoId.filterKeys { it == base || it.startsWith("$base|") }.values.forEach { cache.remove(it) } }
     }
 
     /** Drops every cached stream URL. They're signed for the IP address that fetched them, so after
@@ -167,8 +167,8 @@ object YouTubeExtractorService {
      * stream (region locks, age restriction, a video with no audio-only rendition, etc.) — on
      * failure this tries the next-best search candidate instead of giving up on the first one.
      */
-    suspend fun resolveForSong(artist: String, title: String): ResolvedStream = withContext(Dispatchers.IO) {
-        val key = songKey(artist, title)
+    suspend fun resolveForSong(artist: String, title: String, seconds: Int = 0, not: String? = null): ResolvedStream = withContext(Dispatchers.IO) {
+        val key = songKey(artist, title) + (if (seconds > 0) "|$seconds" else "")
         val knownVideoId = songKeyToVideoId[key]
         if (knownVideoId != null) {
             val cached = runCatching { resolveVideoId(knownVideoId) }
@@ -176,7 +176,7 @@ object YouTubeExtractorService {
             songKeyToVideoId.remove(key, knownVideoId) // that id turned out to be dead — forget it and search fresh
         }
 
-        val candidates = findVideoIdCandidates(artist, title)
+        val candidates = findVideoIdCandidates(artist, title, seconds).filter { it != not && !isDead(it) }
         if (candidates.isEmpty()) throw IllegalStateException("No YouTube match found for \"$artist - $title\".")
 
         var lastError: Throwable? = null
@@ -191,6 +191,10 @@ object YouTubeExtractorService {
         throw lastError ?: IllegalStateException("No playable YouTube stream found for \"$artist - $title\".")
     }
 
+    /** Uploads YouTube won't let anyone play without signing in, or has taken down: not asked for again this session. */
+    private val dead = ConcurrentHashMap<String, Long>()
+    fun isDead(videoId: String): Boolean = dead[videoId]?.let { System.currentTimeMillis() - it < 6 * 60 * 60_000L } == true
+
     /** [maxAgeMs]: how old a cached URL may be and still be handed out (the downloader asks for a fresh one on a retry). */
     suspend fun resolveVideoId(videoId: String, maxAgeMs: Long = STREAM_CACHE_TTL_MS): ResolvedStream {
         cache[videoId]?.let { entry ->
@@ -200,6 +204,8 @@ object YouTubeExtractorService {
                 return entry.stream
             }
         }
+
+        if (isDead(videoId)) throw IllegalStateException("$videoId can't be played")
 
         // Coalesce concurrent requests for the same video (e.g. a prefetch racing the user
         // actually tapping Next) into a single extraction instead of doing it twice.
@@ -362,6 +368,7 @@ object YouTubeExtractorService {
                 track = YtTrack(videoId, info.name, info.uploaderName ?: "Unknown", "https://i.ytimg.com/vi/$videoId/hqdefault.jpg", info.duration.toInt().coerceAtLeast(0)),
             )
         } catch (e: Exception) {
+            if (e is org.schabi.newpipe.extractor.exceptions.ContentNotAvailableException) dead[videoId] = System.currentTimeMillis()
             Log.e("YtExtract", "resolveVideoId($videoId) failed: ${e.javaClass.simpleName}: ${e.message}", e)
             throw IllegalStateException("Extraction failed: ${e.javaClass.simpleName}: ${e.message}", e)
         }
@@ -453,29 +460,26 @@ object YouTubeExtractorService {
     }
 
     /** Ranked candidate video ids for [artist]/[title] — clean (non-remix/live/etc.) matches first, so a failed extraction on the top pick falls through to the next-best rather than giving up. */
-    private fun findVideoIdCandidates(artist: String, title: String): List<String> {
+    /**
+     * Uploads of this very song, closest first: YouTube Music's and YouTube's own, each checked against
+     * the title, artist and length ([com.daydreamin.app.data.repository.SearchRanking.standsInFor]).
+     * It used to take whatever the search gave next, which could be another song by the same artist.
+     */
+    private fun findVideoIdCandidates(artist: String, title: String, seconds: Int): List<String> {
         val query = "$artist $title".trim()
         var searchError: Throwable? = null
-        val musicResults = runCatching { rawSearch(query, musicFilter = true) }
-            .onFailure { searchError = it; Log.e("YtExtract", "music search failed for '$query'", it) }
+        fun look(music: Boolean): List<YtTrack> = runCatching { rawSearch(query, musicFilter = music).mapNotNull { it.toYtTrack() } }
+            .onFailure { searchError = it; Log.w("YtExtract", "looking for '$query' (music=$music) failed: ${it.message?.take(90)}") }
             .getOrDefault(emptyList())
-        val candidates = musicResults.ifEmpty {
-            runCatching { rawSearch("$query official audio", musicFilter = false) }
-                .onFailure { searchError = it; Log.e("YtExtract", "fallback search failed for '$query'", it) }
-                .getOrDefault(emptyList())
-        }
-        if (candidates.isEmpty()) {
-            // A search that *failed* (offline, timeout, rate-limited) is not the same as a
-            // search that ran fine and found nothing. Swallowing it here used to turn every
-            // network outage into a misleading "No YouTube match found" — which also made it
-            // indistinguishable from a genuinely-unmatchable song, so callers couldn't tell a
-            // retry-worthy failure from a hopeless one. Rethrow the real cause instead.
+        fun fitting(found: List<YtTrack>) = found.map { it to com.daydreamin.app.data.repository.SearchRanking.standsInFor(title, artist, seconds, it) }.filter { it.second > 0 }
+        // (The catalog's own recording before a music video, which may open with a scene or stop for one.)
+        val matches = (fitting(look(music = true)).map { it.first to it.second + 0.7 } + fitting(look(music = false))).sortedByDescending { it.second }.map { it.first }.distinctBy { it.videoId }
+        if (matches.isEmpty()) {
+            // A search that failed (offline, timeout, refused) isn't a song that doesn't exist: say which.
             searchError?.let { throw it }
-            Log.w("YtExtract", "no candidates found for '$query'")
-            return emptyList()
+            Log.w("YtExtract", "no upload of '$query' (${seconds}s) found")
         }
-        val (clean, rest) = candidates.partition { item -> !isAnotherVersion(item.name) || isAnotherVersion(title) }
-        return (clean + rest).mapNotNull { extractVideoId(it.url) }.distinct().take(5)
+        return matches.map { it.videoId }.take(5)
     }
 
     private fun rawSearch(query: String, musicFilter: Boolean): List<StreamInfoItem> {

@@ -83,7 +83,7 @@ class SearchViewModel : ViewModel() {
                     }
                     _state.value = _state.value.copy(loading = false, songs = songs, resultsFor = query)
                     // The top result is what gets tapped most — warm it so it's instant.
-                    songs.take(2).forEach { s -> s.videoId?.let(YouTubeExtractorService::prefetch) ?: YouTubeExtractorService.prefetchSong(s.artist, s.title) }
+                    songs.take(2).forEach { s -> s.videoId?.let(YouTubeExtractorService::prefetch) ?: YouTubeExtractorService.prefetchSong(s.artist, s.title, s.duration) }
                 },
                 onFailure = { e -> _state.value = _state.value.copy(loading = false, error = friendlyError(e), resultsFor = query) },
             )

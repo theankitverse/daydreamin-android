@@ -240,11 +240,11 @@ actual object Downloads {
 
     /** The download for [song]; looks its video up first if it came from a chart or search without one. */
     private suspend fun requestFor(song: Song): DownloadRequest? {
-        val videoId = song.videoId?.takeIf { it.isNotBlank() }
-            ?: withContext(Dispatchers.IO) {
-                if (!NetworkWatch.isOnline(app)) null
-                else DaydreaminApp.instance.repository.resolveStream(song).getOrNull()?.videoId
-            }
+        // (The song's own upload, or one that stands in for it when that can't be played.)
+        val videoId = withContext(Dispatchers.IO) {
+            if (!NetworkWatch.isOnline(app)) song.videoId?.takeIf { it.isNotBlank() }
+            else DaydreaminApp.instance.repository.resolveStream(song).getOrNull()?.videoId
+        }
             ?: return null.also { Log.w(TAG, "couldn't find '${song.title}' to download") }
         val stored = song.copy(videoId = videoId)
         return DownloadRequest.Builder(song.playId, uriFor(videoId))

@@ -68,7 +68,7 @@ object SongPrecacher {
         val resolved = DaydreaminApp.instance.repository.resolveStream(song).getOrNull() ?: return
         // Must match PlayerController.buildMediaItem's custom cache key exactly, or a song
         // precached here would never actually be hit once the user plays it for real.
-        val cacheKey = "${song.videoId ?: song.playId}_${resolved.bitrateKbps}_${resolved.codec}"
+        val cacheKey = "v2_${resolved.videoId}_${resolved.bitrateKbps}_${resolved.codec}"
         val dataSpec = DataSpec.Builder()
             .setUri(Uri.parse(resolved.streamUrl))
             .setKey(cacheKey)

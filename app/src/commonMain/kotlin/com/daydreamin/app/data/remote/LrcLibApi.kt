@@ -26,4 +26,8 @@ interface LrcLibApi {
 data class LrcLibEntry(
     val syncedLyrics: String? = null,
     val plainLyrics: String? = null,
+    val trackName: String = "",
+    val artistName: String = "",
+    /** The recording they were timed to, in seconds. */
+    val duration: Double = 0.0,
 )
