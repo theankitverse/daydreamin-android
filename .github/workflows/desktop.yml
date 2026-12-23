@@ -33,6 +33,9 @@ jobs:
           java-version: "21"
           java-package: jdk
           cache: gradle
+        env:
+          # Signed in, the lookup of the runtime isn't refused for the shared runners' "API rate limit".
+          GITHUB_TOKEN: ${{ github.token }}
 
       - name: Version
         shell: bash
