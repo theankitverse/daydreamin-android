@@ -46,6 +46,16 @@ class SearchRankingTest {
         assertTrue(SearchRanking.standsInFor("Kesariya (From \"Brahmastra\")", "Pritam, Arijit Singh & Amitabh Bhattacharya", 268, yt("Kesariya - Brahmāstra | Ranbir Kapoor | Pritam | Arijit Singh", "Sony Music India", seconds = 290)) > 0)
     }
 
+    @Test fun `a sequel isn't the song`() {
+        fun fits(want: String, found: String, s: Int) = SearchRanking.standsInFor(want, "Miss Pooja & Millind Gaba", 266, yt(found, "Speed Records", seconds = s)) > 0
+        assertTrue(!fits("Sohnea", "Miss Pooja Ft Millind Gaba | Sohnea 2 (Official Video)", 266))
+        assertTrue(!fits("Sohnea 2", "Miss Pooja Ft Millind Gaba | Sohnea (Official Video)", 266))
+        assertTrue(fits("Sohnea 2", "Sohnea 2 (HD Video) | Miss Pooja ft Millind Gaba", 270))
+        assertTrue(fits("Sohnea (feat. Millind Gaba)", "Sohnea - Miss Pooja Ft Millind Gaba 2013", 268))
+        assertTrue(!SearchRanking.sameSong("Sohnea", "Miss Pooja", "Sohnea 2", "Miss Pooja"))
+        assertEquals(2, SearchRanking.rank("kesariya", listOf(yt("Kesariya", "Arijit Singh"), yt("Kesariya 2", "Arijit Singh")), emptyList(), emptyList()).size)
+    }
+
     @Test fun `a song only YouTube has is found too`() {
         val r = SearchRanking.rank("pahadi mashup dj ravi", listOf(yt("Pahadi", "Other")), emptyList(), listOf(yt("Pahadi Mashup | DJ Ravi", "DJ Ravi", 800_000)))
         assertEquals("DJ Ravi", r.first().artist)

@@ -72,7 +72,7 @@ object SearchRanking {
     private val VERSIONS = linkedMapOf(
         "karaoke" to 0.25, "ringtone" to 0.2, "reaction" to 0.15, "tutorial" to 0.2, "teaser" to 0.2, "trailer" to 0.2, "jukebox" to 0.35, "status" to 0.3,
         "tribute" to 0.3, "amv" to 0.2, "female" to 0.5, "cover" to 0.45, "instrumental" to 0.4, "nightcore" to 0.4, "parody" to 0.3, "slowed" to 0.55, "reverb" to 0.6, "sped" to 0.5, "8d" to 0.5,
-        "lofi" to 0.6, "mashup" to 0.6, "remix" to 0.6, "flip" to 0.6, "bootleg" to 0.5, "dj" to 0.65, "live" to 0.65, "concert" to 0.5, "acoustic" to 0.7, "unplugged" to 0.7,
+        "lofi" to 0.6, "mashup" to 0.6, "jhankar" to 0.5, "remix" to 0.6, "flip" to 0.6, "bootleg" to 0.5, "dj" to 0.65, "live" to 0.65, "concert" to 0.5, "acoustic" to 0.7, "unplugged" to 0.7,
         "reprise" to 0.75, "extended" to 0.8, "demo" to 0.6,
     )
     private fun withLofi(folded: String) = folded.replace("lo fi", "lofi")
@@ -85,6 +85,11 @@ object SearchRanking {
     private fun core(title: String): String = fold(title.replace(BRACKETS, " ").replace(FEATURING, "")).ifEmpty { fold(title) }
 
     // ---- the same song, from another upload
+
+    /** "Sohnea 2" isn't "Sohnea": the title followed by a number or a part that wasn't asked for. */
+    private fun isSequel(wantedCore: String, found: String): Boolean =
+        Regex("(^| )" + Regex.escape(wantedCore) + " (\\d{1,2}|ii|iii|iv|part|pt|chapter|returns|reloaded)( |$)").containsMatchIn(found) ||
+            wantedCore.split(' ').last().let { it.length <= 2 && it.toIntOrNull() != null && " $it " !in " $found " }
 
     /**
      * How well an upload can stand in for a song whose own one won't play: 0 if it isn't that song,
@@ -104,6 +109,7 @@ object SearchRanking {
             return if (credited && seconds > 0 && kotlin.math.abs(upload.durationSeconds - seconds) <= 3) 1.0 else 0.0
         }
         if (wantedWords.isEmpty() || !wantedWords.all { w -> aroundWords.any { fit(w, it, false) >= 0.93 } }) return 0.0
+        if (isSequel(wanted, around)) return 0.0
         // What the upload itself is called, once artist names and clutter are off, mustn't be a longer, different title.
         val credits = words(fold(artist) + " " + fold(upload.artist)).map { it.text }.toSet()
         val own = words(core(upload.toSong().title)).filter { it.text !in FILLER && it.text !in credits }
@@ -126,6 +132,7 @@ object SearchRanking {
         if (nonLatin(title) != nonLatin(foundTitle)) return words(fold(artist)).any { p -> p.text.length >= 3 && p.text !in COMMON_NAMES && p.text in fold(foundArtist) }
         val a = words(core(title)); val b = words(core(foundTitle) + " " + fold(foundTitle))
         if (a.isEmpty() || !a.all { w -> b.any { fit(w, it, false) >= 0.8 } }) return false
+        if (isSequel(core(title), fold(foundTitle))) return false
         val people = words(fold(artist)).filter { it.text.length >= 3 && it.text !in COMMON_NAMES }
         val credited = fold("$foundArtist $foundTitle")
         return people.isEmpty() || people.any { it.text in credited || it.text in credited.replace(" ", "") }
@@ -153,6 +160,7 @@ object SearchRanking {
         fun takes(e: Entry): Boolean {
             val l = lead
             if (l.versions != e.versions) return false
+            if (l.coreWords.filter { it.text.toIntOrNull() != null }.map { it.text } != e.coreWords.filter { it.text.toIntOrNull() != null }.map { it.text }) return false
             if (l.core != e.core && similarity(l.core.replace(" ", ""), e.core.replace(" ", "")) < 0.88) return false
             return l.artistWords.any { a -> a.text.length >= 3 && a.text !in COMMON_NAMES && e.artistWords.any { it.text == a.text || it.sound == a.sound } } || l.artistFold == e.artistFold
         }
