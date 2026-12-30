@@ -31,6 +31,7 @@ import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.DownloadDone
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -102,7 +103,8 @@ fun Sidebar(narrow: Boolean, width: Dp, modifier: Modifier = Modifier) {
                     if (current !is Route.Search) nav.go(Route.Search())
                     DesktopUi.requestSearchFocus()
                 }
-                NavRow(Icons.Rounded.AutoAwesome, "Vibe", selected = false, narrow, shortcut = null) { com.daydreamin.app.ui.screens.vibe.Vibe.show() }
+                NavRow(Icons.Rounded.AutoAwesome, "Vibe", current == Route.Vibe, narrow, shortcut = null) { com.daydreamin.app.ui.screens.vibe.Vibe.openRequested = true }
+                NavRow(Icons.Rounded.Groups, com.daydreamin.app.ui.components.togetherLabel(), false, narrow, shortcut = null) { com.daydreamin.app.ui.components.TogetherFlow.show() }
             }
         }
         Panel(Modifier.fillMaxWidth().weight(1f)) {
@@ -144,7 +146,7 @@ private fun NavRow(icon: ImageVector, label: String, selected: Boolean, narrow: 
             Icon(icon, contentDescription = label, tint = color, modifier = Modifier.size(22.dp))
             if (!narrow) {
                 Spacer(Modifier.width(16.dp))
-                Text(label, style = DType.itemTitleStrong.copy(color = color, fontSize = DType.panelTitle.fontSize))
+                Text(label, style = DType.itemTitleStrong.copy(color = color, fontSize = DType.panelTitle.fontSize), maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
             }
         }
     }

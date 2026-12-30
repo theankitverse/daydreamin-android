@@ -125,7 +125,7 @@ fun SearchPage(query: String) {
                 item(key = "browse") {
                     Column {
                         SectionHeader("Browse all", modifier = Modifier.padding(horizontal = DSpace.pagePad))
-                        TileGrid(moodCards, minTile = 200.dp) { mood, m -> MoodTile(mood.title, Color(mood.accent), m) { nav.go(Route.Mood(mood.title, mood.query)) } }
+                        TileGrid(moodCards, minTile = 200.dp) { mood, m -> MoodTile(mood.title, Color(mood.accent), m) { com.daydreamin.app.ui.screens.vibe.Vibe.make(mood.query, mood.title) } }
                     }
                 }
                 return@LazyColumn
@@ -151,6 +151,8 @@ fun SearchPage(query: String) {
                     Column(Modifier.padding(horizontal = DSpace.pagePad)) {
                         Text("No results found for “$query”", style = DType.section)
                         Text("Check the spelling, or try fewer or different words.", style = DType.body, modifier = Modifier.padding(top = 6.dp))
+                        Spacer(Modifier.height(12.dp))
+                        DButton("Make a vibe of it", { vm.commitSearch(); com.daydreamin.app.ui.screens.vibe.Vibe.make(query) })
                     }
                 }
                 view == SearchView.SONGS -> trackTable(state.songs, table, showAlbum = false, onPlay = play)
@@ -158,7 +160,11 @@ fun SearchPage(query: String) {
                     TileGrid(vm.artists(state.songs), minTile = 168.dp) { a, m -> ArtistTile(a.name, a.sample, m) { vm.commitSearch(); nav.go(Route.Artist(a.name)) } }
                 }
                 else -> {
+                    val vibe = vm.soundsLikeVibe(state)
+                    val songFirst = vm.topIsNamedThat(state)
+                    if (vibe && !songFirst) item(key = "vibe") { com.daydreamin.app.ui.screens.vibe.VibeSuggestion(state.resultsFor.orEmpty(), Modifier.padding(horizontal = DSpace.pagePad).padding(bottom = 20.dp)) }
                     item(key = "top") { TopRow(state.songs, play) }
+                    if (vibe && songFirst) item(key = "vibe") { com.daydreamin.app.ui.screens.vibe.VibeSuggestion(state.resultsFor.orEmpty(), Modifier.padding(horizontal = DSpace.pagePad).padding(top = 20.dp)) }
                     item(key = "artists") {
                         Shelf("Artists", vm.artists(state.songs), modifier = Modifier.padding(top = DSpace.sectionGap), onShowAll = { view = SearchView.ARTISTS }) { a, m ->
                             ArtistTile(a.name, a.sample, m) { vm.commitSearch(); nav.go(Route.Artist(a.name)) }

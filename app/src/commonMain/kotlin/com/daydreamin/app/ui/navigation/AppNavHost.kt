@@ -94,7 +94,7 @@ private fun AppNavHost(wide: Boolean, startRoute: String) {
     val onTab = currentRoute in Dest.bottomNavRoutes
     // While Now Playing grows out of the mini player, the chrome stays on screen fading out
     // (the route has already changed, but the flight hasn't finished).
-    val showChrome = onTab || (currentRoute == Dest.NOW_PLAYING && PlayerSheet.morphInProgress) ||
+    val showChrome = currentRoute in Dest.pagesWithPlayer || (currentRoute == Dest.NOW_PLAYING && PlayerSheet.morphInProgress) ||
         // With a sidebar, every page is a place you navigate to, so the player bar stays under all of them.
         (wide && currentRoute != Dest.NOW_PLAYING && currentRoute != Dest.QUEUE)
     val hazeState = remember { HazeState() }
@@ -158,6 +158,7 @@ private fun AppNavHost(wide: Boolean, startRoute: String) {
                 onHome = { closeDrawer(); navController.navigateTopLevel(Dest.HOME) },
                 onSearch = { closeDrawer(); navController.navigateTopLevel(Dest.SEARCH) },
                 onLibrary = { closeDrawer(); navController.navigateTopLevel(Dest.LIBRARY) },
+                onVibe = { closeDrawer(); com.daydreamin.app.ui.screens.vibe.Vibe.ask() },
                 onProfile = { closeDrawer(); navController.navigateTopLevel(Dest.PROFILE) },
                 onStatistics = { closeDrawer(); navController.navigate(Dest.STATISTICS) },
                 onTheme = { closeDrawer(); navController.navigate(Dest.THEME_CUSTOMIZE) },
@@ -175,6 +176,7 @@ private fun AppNavHost(wide: Boolean, startRoute: String) {
                 onHome = { navController.navigateTopLevel(Dest.HOME) },
                 onSearch = { navController.navigateTopLevel(Dest.SEARCH) },
                 onLibrary = { navController.navigateTopLevel(Dest.LIBRARY) },
+                onVibe = { com.daydreamin.app.ui.screens.vibe.Vibe.ask() },
                 onProfile = { navController.navigateTopLevel(Dest.PROFILE) },
                 onStatistics = { navController.navigateFromSidebar(Dest.STATISTICS) },
                 onTheme = { navController.navigateFromSidebar(Dest.THEME_CUSTOMIZE) },
@@ -242,7 +244,11 @@ private fun AppNavHost(wide: Boolean, startRoute: String) {
                                 )
                             }
                         }
-                        if (!wide) DaydreaminBottomBar(currentRoute = currentRoute, onSelect = { navController.navigateTopLevel(it) })
+                        if (!wide) DaydreaminBottomBar(currentRoute = currentRoute, onSelect = {
+                            // (Left open, Vibe would come back every time you tap Home.)
+                            navController.popIfOn(Dest.VIBE)
+                            navController.navigateTopLevel(it)
+                        })
                     }
                 }
             },
@@ -255,6 +261,15 @@ private fun AppNavHost(wide: Boolean, startRoute: String) {
               NavCommands.goBack = { navController.previousBackStackEntry != null && navController.popBackStack() }
               NavCommands.openSearch = { SearchFocus.requested = true; navController.navigateTopLevel(Dest.SEARCH) }
               onDispose { NavCommands.goBack = null; NavCommands.openSearch = null }
+          }
+          com.daydreamin.app.ui.screens.vibe.VibeOpener {
+              if (navController.currentDestination?.route != Dest.VIBE && !navController.popBackStack(Dest.VIBE, inclusive = false)) {
+                  navController.navigate(Dest.VIBE) {
+                      launchSingleTop = true
+                      // Asked for from the player (or its queue): the player makes way for it.
+                      if (navController.currentDestination?.route in listOf(Dest.NOW_PLAYING, Dest.QUEUE)) popUpTo(Dest.NOW_PLAYING) { inclusive = true }
+                  }
+              }
           }
           // Opened from the player notification: straight to Now Playing (if something is playing and it isn't open already).
           val openRequested = com.daydreamin.app.ui.components.PlayerSheet.openRequested
@@ -351,14 +366,14 @@ private fun AppNavHost(wide: Boolean, startRoute: String) {
                     exitTransition = { if (targetState.destination.route == Dest.QUEUE) ExitTransition.KeepUntilTransitionsFinished else fadeOut(tween(150)) },
                     popExitTransition = {
                         // KeepUntilTransitionsFinished (not None): stay composed while the artwork flies home.
-                        if (targetState.destination.route in Dest.bottomNavRoutes && PlayerSheet.miniArtworkBounds != null) ExitTransition.KeepUntilTransitionsFinished else slideDownExit()
+                        if (targetState.destination.route in Dest.pagesWithPlayer && PlayerSheet.miniArtworkBounds != null) ExitTransition.KeepUntilTransitionsFinished else slideDownExit()
                     },
                     popEnterTransition = { if (initialState.destination.route == Dest.QUEUE) EnterTransition.None else fadeIn(tween(200)) },
                 ) {
                     NowPlayingScreen(
                         visibility = this,
                         closingToMini = {
-                            navController.currentBackStackEntry?.destination?.route in Dest.bottomNavRoutes && PlayerSheet.miniArtworkBounds != null
+                            navController.currentBackStackEntry?.destination?.route in Dest.pagesWithPlayer && PlayerSheet.miniArtworkBounds != null
                         },
                         onBack = { navController.popIfOn(Dest.NOW_PLAYING) },
                         onQueueClick = { navController.navigate(Dest.QUEUE) },
@@ -387,6 +402,9 @@ private fun AppNavHost(wide: Boolean, startRoute: String) {
                     popExitTransition = { slideDownExit() },
                     popEnterTransition = { fadeIn(tween(200)) },
                 ) { Capped(wide, bottom = padding.calculateBottomPadding()) { ThemeCustomizeScreen(onBack = { navController.popIfOn(Dest.THEME_CUSTOMIZE) }) } }
+                composable(Dest.VIBE) {
+                    com.daydreamin.app.ui.screens.vibe.VibePage(contentPadding = padding, onBack = { navController.popIfOn(Dest.VIBE) }, onOpenPlayer = openPlayer)
+                }
                 composable(
                     Dest.STATISTICS,
                     enterTransition = { slideUpEnter() },
@@ -410,7 +428,6 @@ private fun AppNavHost(wide: Boolean, startRoute: String) {
       // Long-press song menus lift over everything, the bottom bar included.
       com.daydreamin.app.ui.components.SongContextMenuHost(hazeState)
       com.daydreamin.app.ui.screens.recap.RecapHost()
-      com.daydreamin.app.ui.screens.vibe.VibeHost()
                 com.daydreamin.app.ui.components.ShareHost()
       com.daydreamin.app.ui.components.ImportHost()
      }

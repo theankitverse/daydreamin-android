@@ -64,6 +64,8 @@ import java.util.concurrent.Executors
 @UnstableApi
 actual object Downloads {
     private const val TAG = "Downloads"
+    /** Why a download is on hold: only smart downloads asked for it, and this is mobile data. */
+    private const val WAITS_FOR_WIFI = 1
     const val SCHEME = "daydreamin"
     private const val PARALLEL = 3
 
@@ -92,6 +94,7 @@ actual object Downloads {
         scope = appScope
         manager(app).resumeDownloads() // in case Android's daily limit paused them last time
         appScope.launch(Dispatchers.Main) { keepInStep() }
+        NetworkWatch.watchForChanges(app, "downloads") { kick.value++ }
     }
 
     fun cache(context: Context): SimpleCache =
@@ -172,6 +175,13 @@ actual object Downloads {
 
     actual fun retryFailed() { kick.value++ }
 
+    // (The manager clears the old file by itself before it fetches a song it already has.)
+    actual suspend fun replace(song: Song) {
+        val id = song.videoId ?: return
+        val request = DownloadRequest.Builder(song.playId, uriFor(id)).setCustomCacheKey(cacheKeyFor(song.playId)).setData(json.encodeToString(Song.serializer(), song).toByteArray()).build()
+        withContext(Dispatchers.Main) { manager(app).removeDownload(song.playId); manager(app).addDownload(request) }
+    }
+
     /** The app came to the front: carry on with anything unfinished, with its notification, and retry failures. */
     fun onAppVisible() {
         val m = manager ?: return
@@ -194,28 +204,38 @@ actual object Downloads {
             combine(prefs.downloadedSongs, prefs.downloadLiked, prefs.likedSongs) { manual, likedOn, liked -> Triple(manual, likedOn, liked) },
             combine(prefs.downloadedPlaylists, prefs.playlists) { ids, playlists -> playlists.filter { it.id in ids }.flatMap { it.songs } },
             prefs.downloadWifiOnly,
+            prefs.smartDownloadedSongs,
             kick,
-        ) { (manual, likedOn, liked), playlistSongs, wifiOnly, _ ->
+        ) { (manual, likedOn, liked), playlistSongs, wifiOnly, smart, _ ->
             val songs = LinkedHashMap<String, Song>()
             manual.forEach { songs[it.playId] = it }
             if (likedOn) liked.forEach { songs.putIfAbsent(it.playId, it) }
             playlistSongs.forEach { songs.putIfAbsent(it.playId, it) }
-            songs to wifiOnly
+            val chosen = songs.keys.toSet()
+            smart.forEach { songs.putIfAbsent(it.playId, it) }
+            Wanted(songs, wifiOnly, onlySmart = songs.keys - chosen)
         }
         awaitReady()
-        wanted.debounce(600).collect { (songs, wifiOnly) ->
-            runCatching { reconcile(songs, wifiOnly) }.onFailure { Log.w(TAG, "couldn't update downloads", it) }
+        wanted.debounce(600).collect { w ->
+            runCatching { reconcile(w.songs, w.wifiOnly, w.onlySmart) }.onFailure { Log.w(TAG, "couldn't update downloads", it) }
         }
     }
 
-    private suspend fun reconcile(wanted: Map<String, Song>, wifiOnly: Boolean) {
+    /** [onlySmart]: songs only smart downloads asked for. Those never use mobile data, whatever the setting says. */
+    private class Wanted(val songs: Map<String, Song>, val wifiOnly: Boolean, val onlySmart: Set<String>)
+
+    private suspend fun reconcile(wanted: Map<String, Song>, wifiOnly: Boolean, onlySmart: Set<String>) {
         val m = manager(app)
-        m.requirements = Requirements(if (wifiOnly) Requirements.NETWORK_UNMETERED else Requirements.NETWORK)
         val have = _items.value
+        val unfinished = wanted.keys.filter { have[it]?.status != DownloadStatus.DONE }
+        val justSmart = unfinished.isNotEmpty() && unfinished.all { it in onlySmart }
+        m.requirements = Requirements(if (wifiOnly || justSmart) Requirements.NETWORK_UNMETERED else Requirements.NETWORK)
+        val metered = NetworkWatch.isMetered(app)
+        unfinished.filter { it in have }.forEach { m.setStopReason(it, if (metered && it in onlySmart) WAITS_FOR_WIFI else Download.STOP_REASON_NONE) }
         have.keys.filter { it !in wanted && !pending.containsKey(it) }.forEach { m.removeDownload(it) }
         val missing = wanted.values.filter { song ->
             val status = have[song.playId]?.status
-            (status == null || status == DownloadStatus.FAILED) && !pending.containsKey(song.playId)
+            (status == null || status == DownloadStatus.FAILED) && !pending.containsKey(song.playId) && !(metered && song.playId in onlySmart)
         }
         if (missing.isEmpty()) return
         Log.d(TAG, "queueing ${missing.size} download(s)")

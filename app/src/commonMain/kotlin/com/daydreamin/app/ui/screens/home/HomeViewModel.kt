@@ -27,7 +27,7 @@ private const val TAG = "StartupTiming"
 data class MoodCard(val title: String, val query: String, val accent: Long)
 
 val moodCards = listOf(
-    MoodCard("Chill", "chill relax", 0xFF7FB2FF),
+    MoodCard("Chill", "chill vibes", 0xFF7FB2FF),
     MoodCard("Late Night", "late night drive songs", 0xFFA78BFA),
     MoodCard("Focus", "study focus beats", 0xFF5EEAD4),
     MoodCard("Workout", "gym workout", 0xFFFF7A7A),
@@ -36,9 +36,6 @@ val moodCards = listOf(
     MoodCard("Devotional", "devotional bhajan kirtan", 0xFFFDBA74),
     MoodCard("Feel Good", "feel good happy songs", 0xFF86EFAC),
 )
-
-/** A mood tile's songs, shown in place of the feed until you go back. */
-data class MoodBrowse(val mood: MoodCard, val loading: Boolean = true, val songs: List<Song> = emptyList(), val error: String? = null)
 
 class HomeViewModel : ViewModel() {
     private val app = AppGraph
@@ -59,11 +56,6 @@ class HomeViewModel : ViewModel() {
     val playlists: StateFlow<List<Playlist>> = app.prefs.playlists
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
-    private val _browse = MutableStateFlow<MoodBrowse?>(null)
-    val browse: StateFlow<MoodBrowse?> = _browse
-
-    private var moodJob: Job? = null
-
     init {
         Log.d(TAG, "HomeViewModel created at +${elapsedRealtime() - app.processStartAtMs}ms since process start")
         // Chart songs come without a YouTube video yet; warm up the likeliest taps so they start instantly.
@@ -75,34 +67,6 @@ class HomeViewModel : ViewModel() {
     /** "New mix" / retry — rebuilds Home now. Runs in the app's scope so leaving Home doesn't cancel it. */
     fun refreshMix() {
         app.appScope.launch { app.homeFeed.refresh() }
-    }
-
-    fun openMood(mood: MoodCard) {
-        _browse.value = MoodBrowse(mood)
-        loadMood(mood)
-    }
-
-    fun closeMood() {
-        moodJob?.cancel()
-        _browse.value = null
-    }
-
-    fun retryMood() {
-        _browse.value?.mood?.let { loadMood(it) }
-    }
-
-    private fun loadMood(mood: MoodCard) {
-        moodJob?.cancel()
-        _browse.value = MoodBrowse(mood, loading = true)
-        moodJob = viewModelScope.launch {
-            runCatching { com.daydreamin.app.data.recommend.VibeMaker.make(mood.query) }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }.fold(
-                onSuccess = { found ->
-                    _browse.value = MoodBrowse(mood, loading = false, songs = found)
-                    prefetchTop(found)
-                },
-                onFailure = { e -> _browse.value = MoodBrowse(mood, loading = false, error = friendlyError(e)) },
-            )
-        }
     }
 
     /**
@@ -118,14 +82,4 @@ class HomeViewModel : ViewModel() {
             }
         }
     }
-}
-
-/** What the user sees when a load fails — never a raw exception message. */
-private fun friendlyError(e: Throwable): String {
-    var cause: Throwable? = e
-    while (cause != null) {
-        if (cause is IOException) return "You're offline. Check your connection and try again."
-        cause = cause.cause
-    }
-    return "Something went wrong while loading. Try again in a moment."
 }

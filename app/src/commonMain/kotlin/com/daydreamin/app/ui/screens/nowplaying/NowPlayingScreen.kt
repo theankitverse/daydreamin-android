@@ -43,7 +43,10 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
+import androidx.compose.material.icons.rounded.Devices
+import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.ExpandMore
@@ -515,6 +518,18 @@ private fun TopBar(onClose: () -> Unit, modifier: Modifier = Modifier) {
                 .background(Color.White.copy(alpha = 0.32f)),
         )
         RoundGlassButton(Icons.Rounded.ExpandMore, "Close", onClose, Modifier.align(Alignment.CenterStart))
+        // Playing from a vibe: which one, a tap away.
+        val vibes by com.daydreamin.app.data.recommend.Vibes.state.collectAsState()
+        vibes.playing?.let { vibe ->
+            Row(
+                Modifier.align(Alignment.Center).padding(top = 8.dp, start = 56.dp, end = 56.dp).pressable(onClick = { com.daydreamin.app.ui.screens.vibe.Vibe.open(vibe) }).padding(horizontal = 10.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(Icons.Rounded.AutoAwesome, contentDescription = "Playing from your vibe", tint = Color.White.copy(alpha = 0.75f), modifier = Modifier.size(14.dp))
+                Spacer(Modifier.width(6.dp))
+                Text(vibe.title, style = MaterialTheme.typography.labelLarge, color = Color.White.copy(alpha = 0.85f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
         Box(Modifier.align(Alignment.CenterEnd)) {
             RoundGlassButton(Icons.Rounded.MoreHoriz, "More", { menuOpen = true })
             if (menuOpen) MoreMenu(onDismiss = { menuOpen = false }, onNewPlaylist = { song -> menuOpen = false; namingFor = song })
@@ -701,6 +716,9 @@ private fun MoreMenu(onDismiss: () -> Unit, onNewPlaylist: (Song) -> Unit) {
                 "root" -> {
                     if (meta.currentSong != null) {
                         MenuItem(Icons.AutoMirrored.Rounded.PlaylistAdd, "Add to playlist", null) { page = "playlist" }
+                        MenuItem(Icons.Rounded.AutoAwesome, "Make a vibe like this", null) { meta.currentSong?.let(com.daydreamin.app.ui.screens.vibe.Vibe::like); onDismiss() }
+                        MenuItem(Icons.Rounded.Devices, com.daydreamin.app.ui.components.devicesLabel(), null) { com.daydreamin.app.ui.components.DevicesFlow.show(); onDismiss() }
+                        MenuItem(Icons.Rounded.Groups, com.daydreamin.app.ui.components.togetherLabel(), null) { com.daydreamin.app.ui.components.TogetherFlow.show(); onDismiss() }
                         MenuItem(Icons.Rounded.Share, "Share", null) { meta.currentSong?.let(com.daydreamin.app.ui.components.Share::song); onDismiss() }
                     }
                     MenuItem(

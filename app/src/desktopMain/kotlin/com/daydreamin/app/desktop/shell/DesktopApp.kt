@@ -138,7 +138,7 @@ fun DesktopApp(start: Route = Route.Home) {
 
                 com.daydreamin.app.desktop.components.SongDragGhost()
                 com.daydreamin.app.ui.screens.recap.RecapHost()
-                com.daydreamin.app.ui.screens.vibe.VibeHost()
+                com.daydreamin.app.ui.screens.vibe.VibeOpener { DesktopUi.expanded = false; nav.go(Route.Vibe) }
                 com.daydreamin.app.ui.components.ShareHost()
                 com.daydreamin.app.ui.components.ImportHost()
                 ToastHost(Modifier.align(Alignment.BottomCenter).padding(bottom = DSize.playerBarHeight + 12.dp), onOpenDownloads = { nav.go(Route.Downloads) })
@@ -152,9 +152,10 @@ fun DesktopApp(start: Route = Route.Home) {
 private fun Page(route: Route) {
     when (route) {
         Route.Home -> HomePage()
-        Route.Liked, Route.Downloads, Route.History, is Route.Playlist, is Route.Collection, is Route.Mood, is Route.Artist, is Route.YtPlaylist -> CollectionPage(route)
+        Route.Liked, Route.Downloads, Route.History, is Route.Playlist, is Route.Collection, is Route.Artist, is Route.YtPlaylist -> CollectionPage(route)
         is Route.Search -> SearchPage(route.query)
         Route.Library -> LibraryPage()
+        Route.Vibe -> com.daydreamin.app.desktop.pages.DesktopVibePage()
         Route.Profile -> ProfilePage()
         Route.Stats -> StatsPage()
         is Route.Settings -> SettingsPage(route.section?.let { runCatching { SettingsSection.valueOf(it) }.getOrNull() })

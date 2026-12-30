@@ -9,12 +9,14 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
@@ -55,6 +57,7 @@ actual object Downloads {
     fun init() {
         val stored = runCatching { json.decodeFromString(ListSerializer(StoredDownload.serializer()), indexFile.readText()) }.getOrDefault(emptyList())
         _items.value = stored.filter { File(dir, it.file).isFile }.associate { it.song.playId to DownloadInfo(it.song, DownloadStatus.DONE, 100f, it.bytes) }
+        dir.listFiles()?.filter { it.name.endsWith(".part") }?.forEach { it.delete() } // (cut short last time)
         scope.launch { keepInStep() }
     }
 
@@ -78,6 +81,13 @@ actual object Downloads {
 
     actual fun retryFailed() { kick.value++ }
 
+    // (The old file plays until the new one is in: it's swapped at the end.)
+    actual suspend fun replace(song: Song) {
+        val before = _items.value[song.playId]
+        fetch(song)
+        if (_items.value[song.playId]?.status != DownloadStatus.DONE && before != null && fileName(before.song).isFile) update(song.playId, before)
+    }
+
     actual suspend fun removeAll() {
         AppGraph.prefs.clearAllDownloads()
     }
@@ -88,12 +98,14 @@ actual object Downloads {
         combine(
             combine(prefs.downloadedSongs, prefs.downloadLiked, prefs.likedSongs) { manual, likedOn, liked -> Triple(manual, likedOn, liked) },
             combine(prefs.downloadedPlaylists, prefs.playlists) { ids, playlists -> playlists.filter { it.id in ids }.flatMap { it.songs } },
+            prefs.smartDownloadedSongs,
             kick,
-        ) { (manual, likedOn, liked), playlistSongs, _ ->
+        ) { (manual, likedOn, liked), playlistSongs, smart, _ ->
             val songs = LinkedHashMap<String, Song>()
             manual.forEach { songs[it.playId] = it }
             if (likedOn) liked.forEach { songs.putIfAbsent(it.playId, it) }
             playlistSongs.forEach { songs.putIfAbsent(it.playId, it) }
+            smart.forEach { songs.putIfAbsent(it.playId, it) }
             songs
         }.debounce(600).collect { wanted -> runCatching { reconcile(wanted) }.onFailure { Log.w(TAG, "couldn't update downloads", it) } }
     }
@@ -133,6 +145,7 @@ actual object Downloads {
                     partial.outputStream().use { output ->
                         val buf = ByteArray(64 * 1024)
                         while (true) {
+                            ensureActive() // (taken off the list meanwhile)
                             val n = input.read(buf)
                             if (n < 0) break
                             output.write(buf, 0, n)
@@ -144,6 +157,7 @@ actual object Downloads {
                         }
                     }
                 }
+                if (total > 0 && done < total) throw java.io.IOException("only $done of $total bytes came")
                 replaceFile(partial, target)
                 update(song.playId, DownloadInfo(stored, DownloadStatus.DONE, 100f, target.length()))
             }
@@ -167,7 +181,7 @@ actual object Downloads {
     private fun fileName(song: Song) = File(dir, song.playId.replace(Regex("[^A-Za-z0-9._-]"), "_") + ".webm")
 
     private fun update(playId: String, info: DownloadInfo?) {
-        _items.value = _items.value.toMutableMap().apply { if (info == null) remove(playId) else put(playId, info) }
+        _items.update { all -> if (info == null) all - playId else all + (playId to info) }
     }
 
     private suspend fun saveIndex() = indexLock.withLock {

@@ -62,6 +62,9 @@ object ImportFlow {
 /** Goes once at the root of the app's window. */
 @Composable
 fun ImportHost() {
+    AccountHost()
+    TogetherHost()
+    DevicesHost()
     if (ImportFlow.open) PlaylistImportDialog(ImportFlow.sharedLink, onDismiss = { ImportFlow.open = false })
 }
 

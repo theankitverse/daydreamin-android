@@ -54,7 +54,7 @@ object PlaylistImport {
     }
 
     /** Whether [playlist] came from a link that can be read again, and what to call the place. */
-    fun refreshSource(playlist: Playlist): String? = when (playlist.sourceUrl?.let(PlaylistLink::parse)) {
+    fun refreshSource(playlist: Playlist): String? = if (playlist.isVibe) "Vibe" else when (playlist.sourceUrl?.let(PlaylistLink::parse)) {
         is PlaylistLink.YouTube -> "YouTube"
         is PlaylistLink.Deezer -> "Deezer"
         else -> null
@@ -62,6 +62,7 @@ object PlaylistImport {
 
     /** Pulls in what's changed at [playlist]'s source. */
     fun refresh(playlist: Playlist) {
+        if (playlist.isVibe) { com.daydreamin.app.ui.screens.vibe.Vibe.refresh(playlist); return }
         val link = playlist.sourceUrl?.let(PlaylistLink::parse) ?: return
         AppGraph.appScope.launch {
             Toaster.show("Refreshing “${playlist.name}”…")

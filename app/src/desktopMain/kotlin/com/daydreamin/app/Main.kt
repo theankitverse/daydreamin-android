@@ -106,7 +106,11 @@ fun main(args: Array<String>) {
     AppInfo.platformName = platformName()
     AppInfo.lastFmKey = System.getProperty("daydreamin.lastfmKey").orEmpty()
     AppInfo.lastFmSecret = System.getProperty("daydreamin.lastfmSecret").orEmpty()
+    AppInfo.googleClient = System.getProperty("daydreamin.googleClient").orEmpty()
+    AppInfo.googleSecret = System.getProperty("daydreamin.googleSecret").orEmpty()
 
+    // --cloud <url> (for development): accounts and rooms on a stand-in on this machine.
+    com.daydreamin.app.data.cloud.CloudConfig.testServer = args.indexOf("--cloud").takeIf { it >= 0 }?.let { args.getOrNull(it + 1) }
     val store = PreferenceDataStoreFactory.create { File(dataDir, "daydreamin.preferences_pb") }
     TasteProfile.init(dataDir)
     AppGraph.init(dataDir, AppPreferences(store, dataDir), startedAt)
@@ -115,6 +119,7 @@ fun main(args: Array<String>) {
     // The desktop player decodes Opus itself (YouTube's best audio, the same stream Android plays).
     YouTubeExtractorService.opusOnly = true
     com.daydreamin.app.data.download.Downloads.init()
+    com.daydreamin.app.player.PlayerController.silent = "--silent" in args
     com.daydreamin.app.player.PlayerController.ensureConnected()
     // The system's media controls: Now Playing on macOS, MPRIS on Linux, media keys on Windows.
     com.daydreamin.app.system.SystemMedia.start()
@@ -125,13 +130,34 @@ fun main(args: Array<String>) {
         // A computer's app can stay open for days: keep looking.
         AppGraph.appScope.launch { while (true) { kotlinx.coroutines.delay(60 * 60_000L); com.daydreamin.app.data.update.UpdateChecker.recheckIfStale(AppGraph.appScope) } }
     }
+    com.daydreamin.app.data.devices.MyDevices.onScreen.value = "--snapshot" !in args
     AppGraph.startHomeFeed()
+    // While it's open: smart downloads and new releases, each once a day.
+    if ("--snapshot" !in args) AppGraph.appScope.launch {
+        kotlinx.coroutines.delay(60_000)
+        while (true) {
+            runCatching { com.daydreamin.app.data.recommend.NewReleases.checkIfDue() }
+            runCatching { com.daydreamin.app.data.download.SmartDownloads.renewIfDue() }
+            kotlinx.coroutines.delay(60 * 60_000L)
+        }
+    }
 
     // --play "<search>" (for development): starts with something playing.
     args.indexOf("--play").takeIf { it >= 0 }?.let { args.getOrNull(it + 1) }?.let { query ->
         kotlinx.coroutines.runBlocking {
             YouTubeExtractorService.search(query, limit = 1).firstOrNull()?.let { com.daydreamin.app.player.PlayerController.playSong(it.toSong()) }
         }
+    }
+    // --room new|<code> (for development): starts or joins a room, once signed in.
+    args.indexOf("--room").takeIf { it >= 0 }?.let { args.getOrNull(it + 1) }?.let { code ->
+        AppGraph.appScope.launch {
+            com.daydreamin.app.data.cloud.Account.state.first { it.email != null }
+            runCatching { com.daydreamin.app.data.together.ListenTogether.run { if (code == "new") start() else join(code) } }.onFailure { com.daydreamin.app.platform.Log.w("Together", "--room failed", it) }
+        }
+    }
+    // --devices (for development): switches on every other device of this account as it appears.
+    if ("--devices" in args) AppGraph.appScope.launch {
+        com.daydreamin.app.data.devices.MyDevices.run { state.first { it.others.isNotEmpty() }; state.value.others.filterNot { it.on }.forEach { toggle(it.id) } }
     }
     // --onboarded (for development and CI): skip first-run setup, to see Home and the rest.
     if ("--onboarded" in args) kotlinx.coroutines.runBlocking { AppGraph.prefs.setOnboarded() }
@@ -162,6 +188,7 @@ fun main(args: Array<String>) {
         var closedToTray by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
         val quit = {
             WindowMemory.save(dataDir, windowState)
+            kotlinx.coroutines.runBlocking { com.daydreamin.app.data.devices.MyDevices.leave() }
             com.daydreamin.app.player.PlayerController.disconnect()
             com.daydreamin.app.system.SystemMedia.stop()
             exitApplication()
@@ -274,7 +301,7 @@ private fun routeFor(name: String): com.daydreamin.app.desktop.nav.Route {
         "settings-shortcuts" -> DRoute.Settings("SHORTCUTS")
         "nowplaying" -> { com.daydreamin.app.desktop.shell.DesktopUi.expanded = true; DRoute.Home }
         "recap" -> { com.daydreamin.app.ui.screens.recap.RecapLauncher.show(); DRoute.Home }
-        "vibe" -> { com.daydreamin.app.ui.screens.vibe.Vibe.show("Late night drive"); DRoute.Home }
+        "vibe" -> { com.daydreamin.app.ui.screens.vibe.Vibe.make("late night drive", "Late night drive"); DRoute.Vibe }
         "share" -> {
             val cover = "https://i.ytimg.com/vi/fJ9rUzIMcZQ/hqdefault.jpg"
             com.daydreamin.app.ui.components.Share.song(com.daydreamin.app.data.model.Song(id = "fJ9rUzIMcZQ", title = "Bohemian Rhapsody", artist = "Queen", cover = cover, coverXl = cover, duration = 354, videoId = "fJ9rUzIMcZQ"))
@@ -374,6 +401,11 @@ private fun androidx.compose.ui.window.ApplicationScope.TrayIcon(state: androidx
 @androidx.compose.runtime.Composable
 private fun SongNotifications(tray: androidx.compose.ui.window.TrayState) {
     androidx.compose.runtime.LaunchedEffect(Unit) {
+        val scope = this
+        com.daydreamin.app.data.recommend.NewReleases.notify = { title, text ->
+            if (com.daydreamin.app.desktop.DesktopSettings.trayIcon) scope.launch { tray.sendNotification(androidx.compose.ui.window.Notification(title, text, androidx.compose.ui.window.Notification.Type.None)) }
+            else com.daydreamin.app.ui.components.Toaster.show("$title: $text", durationMs = 5_000)
+        }
         com.daydreamin.app.player.PlayerController.meta
             .map { it.currentSong }
             .distinctUntilChangedBy { it?.playId }

@@ -27,3 +27,7 @@
 # jsoup (used by the extractor) references optional libraries it doesn't need at runtime.
 -keep class org.jsoup.** { *; }
 -dontwarn org.jspecify.annotations.**
+
+# Google sign-in: Credential Manager finds its Play services half by name.
+-if class androidx.credentials.CredentialManager
+-keep class androidx.credentials.playservices.** { *; }

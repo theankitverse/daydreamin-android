@@ -207,6 +207,8 @@ class MusicRepository {
         const val GIVE_UP_MS = 12_000L
     }
 
+    internal fun ItunesSearchItem.asSong(): Song = toSong()
+
     private fun ItunesSearchItem.toSong(): Song {
         val cover = artworkUrl100.replace("100x100bb", "200x200bb")
         val coverXl = artworkUrl100.replace("100x100bb", "600x600bb")

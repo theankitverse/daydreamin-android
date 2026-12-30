@@ -123,7 +123,7 @@ object Scrobbler {
             )
             while (true) {
                 val meta = PlayerController.meta.value
-                timer.tick(System.currentTimeMillis(), meta.currentSong, meta.isPlaying && !meta.isBuffering, PlayerController.progress.value.durationMs)
+                timer.tick(System.currentTimeMillis(), meta.currentSong, meta.isPlaying && !meta.isBuffering && !com.daydreamin.app.data.devices.MyDevices.leadScrobbles, PlayerController.progress.value.durationMs)
                 delay(1_000)
             }
         }

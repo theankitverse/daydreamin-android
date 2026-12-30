@@ -16,7 +16,7 @@ import kotlin.math.tanh
 private const val TAG = "AudioEngine"
 
 /** How far ahead each song decodes (and downloads). Rides out a slow network without a stutter. */
-private const val BUFFER_SECONDS = 15
+private const val BUFFER_SECONDS = 60
 /** The output's own buffer is 200 ms; sound going out further ahead of real time than this isn't being played. */
 private const val OUTPUT_AHEAD_LIMIT_MS = 1_000L
 /** A song whose audio stops more than this long before its end didn't finish — its stream broke off. */
@@ -97,6 +97,16 @@ class Deck(val key: String, val source: ByteSource, val header: WebmHeader, val 
         n
     }
 
+    /** Drops [frames] that are already decoded; false when there aren't that many (and some to go on with). */
+    fun skip(frames: Long): Boolean = synchronized(lock) {
+        val n = frames * CHANNELS
+        if (writePos - readPos < n + SAMPLE_RATE * CHANNELS / 2) return false
+        readPos += n
+        framesPlayed += frames
+        lock.notifyAll()
+        true
+    }
+
     /** Nothing left now and nothing more coming. */
     val finished: Boolean get() = ended && bufferedSamples == 0
 
@@ -153,6 +163,24 @@ class AudioEngine(private val listener: EngineListener) {
     @Volatile var boost = false
     /** Output level, 0–1, as a gain (the player maps the slider onto a curve that sounds even). */
     @Volatile var volume = 1f
+
+    /** Frames to jump ahead (or hold back, negative) at the next step, and what's left of a hold. */
+    @Volatile private var shiftFrames = 0L
+    private var holdFrames = 0L
+    private var fadeInNext = false
+
+    /**
+     * Moves the playing song [ms] ahead or back on the spot, for playing in step with another device.
+     * What's needed is already decoded, so there's no loading and no gap, just a 10 ms blend.
+     */
+    @Synchronized fun shift(ms: Long): Boolean {
+        val deck = current ?: return false
+        if (!playing || buffering || outgoing != null || abs(ms) > 5_000) return false
+        val frames = ms * SAMPLE_RATE / 1000
+        if (frames > 0 && deck.bufferedSamples < (frames + SAMPLE_RATE) * CHANNELS) return false
+        shiftFrames = frames
+        return true
+    }
 
     private val a = ShortArray(STEP_FRAMES * CHANNELS)
     private val b = ShortArray(STEP_FRAMES * CHANNELS)
@@ -242,6 +270,7 @@ class AudioEngine(private val listener: EngineListener) {
     }
 
     private fun flushOutput() {
+        shiftFrames = 0; holdFrames = 0
         line?.flush()
         repace()
     }
@@ -289,6 +318,15 @@ class AudioEngine(private val listener: EngineListener) {
         if (!playing || deck == null) { Thread.sleep(10); return }
         val out = line ?: openLine().also { line = it; repace() } ?: run { Thread.sleep(500); return }
 
+        if (holdFrames > 0) {
+            val quiet = minOf(holdFrames, STEP_FRAMES.toLong()).toInt()
+            holdFrames -= quiet
+            bytes.fill(0)
+            out.write(bytes, 0, quiet * CHANNELS * 2)
+            paceFrames += quiet
+            return
+        }
+
         val n = deck.take(a, a.size)
         if (n == 0) {
             when {
@@ -322,6 +360,18 @@ class AudioEngine(private val listener: EngineListener) {
         maybeStartCrossfade(deck)
 
         for (i in 0 until n) mix[i] = a[i] / 32768f
+        val shift = shiftFrames
+        if (fadeInNext) { fadeInNext = false; for (i in 0 until n) mix[i] *= (i / CHANNELS).toFloat() / (n / CHANNELS) }
+        if (shift != 0L) {
+            shiftFrames = 0
+            // Ahead: blend from here straight into there. Back: fade out, wait, fade in.
+            val m = if (shift > 0 && outgoing == null && deck.skip(shift)) deck.take(b, n) else 0
+            if (m > 0 || shift < 0) for (i in 0 until n) {
+                val t = (i / CHANNELS).toFloat() / (n / CHANNELS)
+                mix[i] = mix[i] * (1 - t) + (if (i < m) b[i] / 32768f else 0f) * t
+            }
+            if (shift < 0) { holdFrames = -shift; fadeInNext = true }
+        }
         val fadingOut = outgoing
         if (fadingOut != null) {
             val m = fadingOut.take(b, n)

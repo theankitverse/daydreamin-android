@@ -14,6 +14,9 @@ fun buildSecret(name: String, env: String): String =
     (project.findProperty(name) as String?) ?: localProperties.getProperty(name) ?: System.getenv(env) ?: ""
 val lastFmKey = buildSecret("lastfmKey", "LASTFM_API_KEY")
 val lastFmSecret = buildSecret("lastfmSecret", "LASTFM_API_SECRET")
+// Google sign-in on computers (Android needs neither: Google knows the app by its signature).
+val googleClient = buildSecret("googleDesktopClient", "GOOGLE_DESKTOP_CLIENT")
+val googleSecret = buildSecret("googleDesktopSecret", "GOOGLE_DESKTOP_SECRET")
 
 android {
     namespace = "com.daydreamin.app"
@@ -25,12 +28,14 @@ android {
         // phone's version doesn't install at all ("There was a problem parsing the package").
         minSdk = 21
         targetSdk = 35
-        versionCode = 25
-        versionName = "1.9.1"
+        versionCode = 26
+        versionName = "1.10.0"
         // Where installed apps look for new releases. Overridable only to test the updater locally.
         val updateUrl = (project.findProperty("updateUrl") as String?)
             ?: "https://raw.githubusercontent.com/theankitverse/daydreamin-android/main/version.json"
         buildConfigField("String", "UPDATE_URL", "\"$updateUrl\"")
+        // -PcloudUrl=http://10.0.2.2:9199 (debug builds): accounts and rooms on a stand-in on this machine, not the real ones.
+        buildConfigField("String", "CLOUD_URL", "\"${project.findProperty("cloudUrl") ?: ""}\"")
         // Test builds pass -PusageTestMode=true so their usage pings land in TelemetryDeck's test view, not the real counts.
         buildConfigField("String", "LASTFM_KEY", "\"$lastFmKey\"")
         buildConfigField("String", "LASTFM_SECRET", "\"$lastFmSecret\"")
@@ -139,6 +144,11 @@ kotlin {
             // The app's existing settings file (Context.preferencesDataStore).
             implementation("androidx.datastore:datastore-preferences:1.1.1")
 
+            // Google sign-in: the phone's own account picker (1.5 is the last for Android 5).
+            implementation("androidx.credentials:credentials:1.5.0")
+            implementation("androidx.credentials:credentials-play-services-auth:1.5.0")
+            implementation("com.google.android.libraries.identity.googleid:googleid:1.1.1")
+
             // Splash screen API
             implementation("androidx.core:core-splashscreen:1.0.1")
         }
@@ -203,7 +213,7 @@ compose.desktop {
         mainClass = "com.daydreamin.app.MainKt"
         // jpackage needs a full JDK; Android Studio's bundled one has none. -PpackagingJdk=… picks one locally; CI uses JAVA_HOME.
         (project.findProperty("packagingJdk") as String?)?.let { javaHome = it }
-        jvmArgs += listOf("-Ddaydreamin.version=$desktopVersion", "-Ddaydreamin.versionCode=$desktopVersionCode", "-Ddaydreamin.lastfmKey=$lastFmKey", "-Ddaydreamin.lastfmSecret=$lastFmSecret", "-Xmx512m")
+        jvmArgs += listOf("-Ddaydreamin.version=$desktopVersion", "-Ddaydreamin.versionCode=$desktopVersionCode", "-Ddaydreamin.lastfmKey=$lastFmKey", "-Ddaydreamin.lastfmSecret=$lastFmSecret", "-Ddaydreamin.googleClient=$googleClient", "-Ddaydreamin.googleSecret=$googleSecret", "-Xmx512m")
 
         nativeDistributions {
             targetFormats(

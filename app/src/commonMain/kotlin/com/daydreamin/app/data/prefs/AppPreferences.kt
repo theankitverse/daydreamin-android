@@ -16,9 +16,9 @@ import com.daydreamin.app.data.model.Song
 
 /**
  * Everything Daydreamin persists on-device: theme choices and the local-only "Library"
- * (liked songs, history, playlists). There is no backend of ours to sync with — search,
- * lyrics and playback all resolve directly against public APIs / YouTube on-device — so
- * this is the only place any of this state lives.
+ * (liked songs, history, playlists). Search, lyrics and playback resolve directly against public
+ * APIs / YouTube on-device. Signed in, [com.daydreamin.app.data.cloud.Account] keeps the library
+ * the same on your other devices; signed out, this is the only place any of it lives.
  */
 /**
  * [dataStore] is the settings file each platform opens (Android: "daydreamin_prefs", the same file
@@ -47,6 +47,10 @@ class AppPreferences(private val dataStore: DataStore<Preferences>, private val 
         val DOWNLOADED_SONGS_JSON = stringPreferencesKey("downloaded_songs_json")
         val DOWNLOAD_LIKED = booleanPreferencesKey("download_liked")
         val DOWNLOADED_PLAYLISTS = stringSetPreferencesKey("downloaded_playlists")
+        val SMART_DOWNLOADS = booleanPreferencesKey("smart_downloads")
+        val SMART_SONGS_JSON = stringPreferencesKey("smart_songs_json")
+        val SMART_AT = androidx.datastore.preferences.core.longPreferencesKey("smart_at")
+        val RELEASE_ALERTS = booleanPreferencesKey("release_alerts")
         val USAGE_STATS = booleanPreferencesKey("usage_stats")
         val USAGE_ID = stringPreferencesKey("usage_id")
         val USAGE_LAST_SENT_DAY = stringPreferencesKey("usage_last_sent_day")
@@ -207,7 +211,23 @@ class AppPreferences(private val dataStore: DataStore<Preferences>, private val 
         val current = prefs[Keys.DOWNLOADED_SONGS_JSON]?.let { runCatching { Json.decodeFromString<List<Song>>(it) }.getOrNull() } ?: emptyList()
         val without = current.filterNot { it.playId == song.playId }
         prefs[Keys.DOWNLOADED_SONGS_JSON] = Json.encodeToString(if (downloaded) listOf(song) + without else without)
+        // Taken off the phone by hand: smart downloads let go of it too.
+        if (!downloaded) prefs[Keys.SMART_SONGS_JSON]?.let { kept -> prefs[Keys.SMART_SONGS_JSON] = Json.encodeToString(songsIn(kept).filterNot { it.playId == song.playId }) }
     }
+
+    private fun songsIn(text: String): List<Song> = runCatching { Json.decodeFromString<List<Song>>(text) }.getOrDefault(emptyList())
+
+    /** Your mix and latest vibes kept for offline, renewed daily (see SmartDownloads). */
+    val smartDownloads: Flow<Boolean> = dataStore.data.map { it[Keys.SMART_DOWNLOADS] ?: false }
+    suspend fun setSmartDownloads(value: Boolean) = edit { it[Keys.SMART_DOWNLOADS] = value; it.remove(Keys.SMART_AT); if (!value) it.remove(Keys.SMART_SONGS_JSON) }
+    val smartDownloadedSongs: Flow<List<Song>> = dataStore.data.map { prefs -> prefs[Keys.SMART_SONGS_JSON]?.let(::songsIn) ?: emptyList() }
+    val smartDownloadsAt: Flow<Long> = dataStore.data.map { it[Keys.SMART_AT] ?: 0L }
+    /** (Switched off while they were being chosen: nothing is kept.) */
+    suspend fun setSmartDownloadedSongs(songs: List<Song>) = edit { if (it[Keys.SMART_DOWNLOADS] == true) { it[Keys.SMART_SONGS_JSON] = Json.encodeToString(songs); it[Keys.SMART_AT] = System.currentTimeMillis() } }
+
+    /** A notification when an artist you play a lot releases something. */
+    val releaseAlerts: Flow<Boolean> = dataStore.data.map { it[Keys.RELEASE_ALERTS] ?: true }
+    suspend fun setReleaseAlerts(value: Boolean) = edit { it[Keys.RELEASE_ALERTS] = value }
 
     /** Keep every liked song downloaded, including ones you like later. On by default. */
     // Off unless turned on: liking a song never downloads it by itself (it used to, and people
@@ -244,6 +264,8 @@ class AppPreferences(private val dataStore: DataStore<Preferences>, private val 
         prefs.remove(Keys.DOWNLOADED_SONGS_JSON)
         prefs.remove(Keys.DOWNLOADED_PLAYLISTS)
         prefs[Keys.DOWNLOAD_LIKED] = false
+        prefs[Keys.SMART_DOWNLOADS] = false
+        prefs.remove(Keys.SMART_SONGS_JSON)
     }
 
     val playlists: Flow<List<Playlist>> = dataStore.data.map { prefs ->
@@ -344,6 +366,21 @@ class AppPreferences(private val dataStore: DataStore<Preferences>, private val 
         return summary
     }
 
+    /** The library as sync sees it (vibes live elsewhere). */
+    suspend fun syncedLibrary() = readLibrary(dataStore.data.first()).let { com.daydreamin.app.data.cloud.SyncedLibrary(it.likedSongs, it.history, it.playlists) }
+
+    /** Reads, changes and writes the library in one edit, so a like made meanwhile isn't lost. */
+    suspend fun updateSynced(change: (com.daydreamin.app.data.cloud.SyncedLibrary) -> com.daydreamin.app.data.cloud.SyncedLibrary): com.daydreamin.app.data.cloud.SyncedLibrary {
+        lateinit var result: com.daydreamin.app.data.cloud.SyncedLibrary
+        dataStore.edit { prefs ->
+            val now = readLibrary(prefs)
+            val was = com.daydreamin.app.data.cloud.SyncedLibrary(now.likedSongs, now.history, now.playlists)
+            result = change(was)
+            if (result != was) writeLibrary(prefs, now.copy(likedSongs = result.likes, history = result.history, playlists = result.playlists))
+        }
+        return result
+    }
+
     private fun readLibrary(prefs: Preferences): LibraryBackup {
         fun decodeSongs(key: androidx.datastore.preferences.core.Preferences.Key<Set<String>>): List<Song> =
             (prefs[key] ?: emptySet()).mapNotNull { runCatching { Json.decodeFromString<Song>(it) }.getOrNull() }
@@ -379,6 +416,8 @@ data class Playlist(
     val coverUrl: String? = null,
 ) {
     val isSaved: Boolean get() = sourceUrl != null
+    /** Saved from Vibe, so it can be filled with fresh songs. */
+    val isVibe: Boolean get() = sourceUrl?.startsWith("vibe:") == true
 }
 
 /** [query] moved to the front of [history]: trimmed, no case-insensitive repeats, at most [max] kept. */

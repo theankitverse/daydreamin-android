@@ -64,6 +64,8 @@ jobs:
         env:
           LASTFM_API_KEY: ${{ secrets.LASTFM_API_KEY }}
           LASTFM_API_SECRET: ${{ secrets.LASTFM_API_SECRET }}
+          GOOGLE_DESKTOP_CLIENT: ${{ secrets.GOOGLE_DESKTOP_CLIENT }}
+          GOOGLE_DESKTOP_SECRET: ${{ secrets.GOOGLE_DESKTOP_SECRET }}
 
       # The installed app itself, started on this system with the Java runtime it ships with: it
       # must start, find songs and draw Home and Settings.
@@ -244,7 +246,7 @@ jobs:
         run: |
           v="${GITHUB_REF_NAME#desktop-v}"
           cat > notes.md <<NOTES
-          **Daydreamin for your computer** — the same app as on your phone: search, Home mixes, lyrics, downloads, crossfade, all of it. No account, no server, no ads.
+          **Daydreamin for your computer** — the same app as on your phone: search, Home mixes, lyrics, downloads, crossfade, all of it. No ads, and an account only if you want your library on every device.
 
           | Your computer | Download |
           |---|---|

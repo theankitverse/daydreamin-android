@@ -167,15 +167,15 @@ fun HomeScreen(
     val refreshing by vm.refreshing.collectAsState()
     val hasTaste by vm.hasTaste.collectAsState()
     val feedFailed by vm.feedFailed.collectAsState()
-    val browse by vm.browse.collectAsState()
+    val vibes by com.daydreamin.app.data.recommend.Vibes.state.collectAsState()
+    val releases by com.daydreamin.app.data.recommend.NewReleases.releases.collectAsState()
     val history by vm.history.collectAsState()
     val liked by vm.liked.collectAsState()
     val playlists by vm.playlists.collectAsState()
     val meta = PlayerController.meta.collectAsState()
     val nowPlaying by remember { derivedStateOf { NowPlaying(meta.value.currentSong?.playId, meta.value.isPlaying) } }
-    BackHandler(enabled = browse != null) { vm.closeMood() }
 
-    val lead = if (browse != null) browse?.songs?.firstOrNull() else feed?.heroMix?.firstOrNull() ?: history.firstOrNull()
+    val lead = feed?.heroMix?.firstOrNull() ?: history.firstOrNull()
     val light = rememberArtworkLight(lead?.cover?.ifBlank { lead.artworkUrl }, fallback = DefaultLight)
 
     val listState = rememberLazyListState()
@@ -206,51 +206,56 @@ fun HomeScreen(
                 item(key = "update-banner") {
                     com.daydreamin.app.ui.components.UpdateBanner(modifier = Modifier.padding(bottom = Space.s))
                 }
-                if (browse == null && com.daydreamin.app.ui.screens.recap.RecapLauncher.inSeason) item(key = "recap") {
+                if (com.daydreamin.app.ui.screens.recap.RecapLauncher.inSeason) item(key = "recap") {
                     com.daydreamin.app.ui.screens.recap.RecapBanner(Modifier.padding(horizontal = Space.gutter).padding(bottom = Space.m))
                 }
-                val mood = browse
-                if (mood != null) {
-                    moodResults(mood, nowPlaying = { nowPlaying }, onBack = vm::closeMood, onRetry = vm::retryMood)
-                } else {
-                    item(key = "greeting") { Greeting() }
-                    if (feed?.isPopular == true || (feed == null && hasTaste == false)) {
-                        item(key = "taste-hint") { TasteHint(Modifier.animateItem()) }
+                item(key = "greeting") { Greeting() }
+                if (feed?.isPopular == true || (feed == null && hasTaste == false)) {
+                    item(key = "taste-hint") { TasteHint(Modifier.animateItem()) }
+                }
+                forYou(
+                    feed = feed,
+                    refreshing = refreshing,
+                    failed = feedFailed,
+                    light = light,
+                    nowPlaying = { nowPlaying },
+                    onRefresh = vm::refreshMix,
+                )
+                item(key = "vibe") {
+                    com.daydreamin.app.ui.screens.vibe.VibeCard(Modifier.animateItem().padding(horizontal = Space.gutter).padding(top = Space.section))
+                }
+                if (vibes.recent.isNotEmpty()) item(key = "vibes") {
+                    Section(title = "Your vibes", modifier = Modifier.animateItem()) {
+                        com.daydreamin.app.ui.screens.vibe.VibeShelf(vibes.recent, PaddingValues(horizontal = Space.gutter), size = TileSize)
                     }
-                    forYou(
-                        feed = feed,
-                        refreshing = refreshing,
-                        failed = feedFailed,
-                        light = light,
-                        nowPlaying = { nowPlaying },
-                        onRefresh = vm::refreshMix,
-                    )
-                    item(key = "vibe") {
-                        com.daydreamin.app.ui.screens.vibe.VibeCard(Modifier.animateItem().padding(horizontal = Space.gutter).padding(top = Space.section))
+                }
+                if (releases.isNotEmpty()) item(key = "releases") {
+                    Section(title = "New from artists you play", modifier = Modifier.animateItem()) {
+                        com.daydreamin.app.ui.components.NewReleasesShelf(releases, PaddingValues(horizontal = Space.gutter), size = TileSize)
                     }
-                    if (history.isNotEmpty()) {
-                        item(key = "recent") {
-                            Section(title = "Recently played", modifier = Modifier.animateItem()) {
-                                CardRow(history.take(20), cardSize = TileSize, nowPlaying = { nowPlaying }) { song, _ -> PlayerController.playSong(song) }
-                            }
+                }
+                if (history.isNotEmpty()) {
+                    item(key = "recent") {
+                        Section(title = "Recently played", modifier = Modifier.animateItem()) {
+                            CardRow(history.take(20), cardSize = TileSize, nowPlaying = { nowPlaying }) { song, _ -> PlayerController.playSong(song) }
                         }
                     }
-                    if (liked.isNotEmpty() || playlists.isNotEmpty()) {
-                        item(key = "library") {
-                            Section(title = "Your library", modifier = Modifier.animateItem()) {
-                                LibraryShelf(
-                                    liked = liked,
-                                    playlists = playlists,
-                                    onOpenLiked = { onOpenLibrary(LibraryTab.LIKED, null) },
-                                    onOpenPlaylist = { onOpenLibrary(null, it.id) },
-                                )
-                            }
+                }
+                if (liked.isNotEmpty() || playlists.isNotEmpty()) {
+                    item(key = "library") {
+                        Section(title = "Your library", modifier = Modifier.animateItem()) {
+                            LibraryShelf(
+                                liked = liked,
+                                playlists = playlists,
+                                onOpenLiked = { onOpenLibrary(LibraryTab.LIKED, null) },
+                                onOpenPlaylist = { onOpenLibrary(null, it.id) },
+                            )
                         }
                     }
-                    feed?.shelves?.forEach { shelf -> feedShelf(shelf, nowPlaying = { nowPlaying }) }
-                    item(key = "moods") {
-                        Section(title = "Moods & moments", modifier = Modifier.animateItem()) { MoodGrid(vm::openMood) }
-                    }
+                }
+                feed?.shelves?.forEach { shelf -> feedShelf(shelf, nowPlaying = { nowPlaying }) }
+                item(key = "moods") {
+                    Section(title = "Moods & moments", modifier = Modifier.animateItem()) { MoodGrid { com.daydreamin.app.ui.screens.vibe.Vibe.make(it.query, it.title) } }
                 }
             }
         }
@@ -321,48 +326,6 @@ private fun LazyListScope.feedShelf(shelf: FeedShelf, nowPlaying: () -> NowPlayi
         Section(title = shelf.title, subtitle = shelf.subtitle, modifier = Modifier.animateItem()) {
             CardRow(shelf.songs, cardSize = TileSize, nowPlaying = nowPlaying) { _, index ->
                 PlayerController.playFromList(shelf.songs, index)
-            }
-        }
-    }
-}
-
-private fun LazyListScope.moodResults(browse: MoodBrowse, nowPlaying: () -> NowPlaying, onBack: () -> Unit, onRetry: () -> Unit) {
-    item(key = "mood-back") {
-        Row(
-            Modifier.animateItem().padding(start = 10.dp, top = Space.xs).pressable(onClick = onBack).padding(horizontal = 8.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Icon(Icons.Rounded.ChevronLeft, contentDescription = null, tint = Color.White.copy(alpha = 0.75f))
-            Text("Home", style = MaterialTheme.typography.labelLarge, color = Color.White.copy(alpha = 0.75f))
-        }
-    }
-    item(key = "mood-title") {
-        val count = if (!browse.loading && browse.error == null) browse.songs.size else null
-        SectionTitle(
-            title = browse.mood.title,
-            subtitle = if (count != null) "Mood · $count ${if (count == 1) "song" else "songs"}" else "Mood",
-            modifier = Modifier.animateItem().padding(top = Space.xs),
-        )
-        Spacer(Modifier.height(Space.xs))
-    }
-    when {
-        browse.loading -> items(8, key = { "row-loading-$it" }) { QuickPickRowPlaceholder(Modifier.animateItem().padding(horizontal = Space.gutter)) }
-        browse.error != null -> item(key = "mood-error") { ErrorPanel("Couldn't load this mood", browse.error, onRetry, Modifier.animateItem()) }
-        browse.songs.isEmpty() -> item(key = "mood-empty") {
-            Text("Nothing here right now.", color = TextSecondary, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(Space.gutter))
-        }
-        else -> {
-            val rowKeys = browse.songs.uniqueKeys { "r-" + it.playId }
-            itemsIndexed(browse.songs, key = { i, _ -> rowKeys[i] }) { index, song ->
-                StaggeredAppear(index, modifier = Modifier.padding(horizontal = Space.gutter)) {
-                    val np = nowPlaying()
-                    QuickPickRow(
-                        song = song,
-                        isCurrent = np.playId == song.playId,
-                        isPlaying = np.isPlaying,
-                        onClick = { PlayerController.playSong(song) },
-                    )
-                }
             }
         }
     }

@@ -27,6 +27,9 @@ internal object NetworkWatch {
         return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
     }
 
+    /** Mobile data, or a hotspot: a connection that costs. */
+    fun isMetered(context: Context): Boolean = (context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager)?.isActiveNetworkMetered ?: true
+
     /** Returns as soon as there's a connection, or false once [timeoutMs] passes without one. */
     suspend fun awaitOnline(context: Context, timeoutMs: Long): Boolean {
         val deadline = SystemClock.elapsedRealtime() + timeoutMs
@@ -38,10 +41,12 @@ internal object NetworkWatch {
     }
 
     private var watching = false
+    private val listeners = java.util.concurrent.ConcurrentHashMap<String, () -> Unit>()
     private var current: Network? = null
 
-    /** Calls [onChanged] on the main thread whenever a *different* network becomes the default. Registers once. */
-    fun watchForChanges(context: Context, onChanged: () -> Unit) {
+    /** Calls [onChanged] on the main thread whenever a *different* network becomes the default. One for each [who]. */
+    fun watchForChanges(context: Context, who: String, onChanged: () -> Unit) {
+        listeners[who] = onChanged
         if (watching || Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return
         val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
         val main = Handler(Looper.getMainLooper())
@@ -50,7 +55,7 @@ internal object NetworkWatch {
                 override fun onAvailable(network: Network) {
                     val previous = current
                     current = network
-                    if (previous != null && previous != network) main.post(onChanged)
+                    if (previous != null && previous != network) main.post { listeners.values.forEach { it() } }
                 }
             })
             watching = true

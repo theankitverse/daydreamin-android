@@ -93,7 +93,7 @@ private fun Intro(modifier: Modifier) {
         Spacer(Modifier.height(14.dp))
         Text("Daydreamin plays it beautifully on your computer: mixes made for you, lyrics that follow along, and songs you can keep.", style = DType.body.copy(fontSize = 18.sp, lineHeight = 26.sp, color = Color.White.copy(alpha = 0.75f)))
         Spacer(Modifier.height(32.dp))
-        Fact(Icons.Rounded.Lock, "No account", "Nothing to sign up for. Your library stays on this computer.")
+        Fact(Icons.Rounded.Lock, "No account needed", "Sign in only if you want your library on your phone too.")
         Fact(Icons.Rounded.DoNotDisturbOn, "No ads", "Just the music, start to finish.")
         Fact(Icons.Rounded.CloudOff, "Works offline", "Download songs and playlists to play without a connection.")
     }

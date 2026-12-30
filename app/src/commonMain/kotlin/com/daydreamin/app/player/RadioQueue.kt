@@ -4,6 +4,7 @@ import com.daydreamin.app.AppGraph
 import com.daydreamin.app.data.model.Song
 import com.daydreamin.app.data.recommend.Recommender
 import com.daydreamin.app.data.recommend.Seed
+import com.daydreamin.app.data.recommend.Vibes
 import com.daydreamin.app.data.recommend.capPerArtist
 import com.daydreamin.app.data.repository.toSong
 import com.daydreamin.app.data.taste.TasteProfile
@@ -23,10 +24,12 @@ object SessionTaste {
         heard.removeAll { it.playId == song.playId }
         heard.addLast(song)
         while (heard.size > 12) heard.removeFirst()
+        Vibes.songStarted(song, PlayerController.meta.value.queue)
     }
 
     @Synchronized fun skipped(song: Song) {
         heard.removeAll { it.playId == song.playId }
+        Vibes.songSkipped(song)
         val artist = Recommender.artistKey(song.artist)
         if (!Recommender.isLabel(artist)) skippedArtists[artist] = (skippedArtists[artist] ?: 0) + 1
     }
@@ -47,6 +50,8 @@ object SessionTaste {
  * Leaves out what you've just heard and what you keep skipping. Shared by the Android and desktop players.
  */
 suspend fun buildRadioQueue(song: Song, videoId: String, continuing: Boolean = false): List<Song> {
+    // While a vibe is on, what follows is more of that vibe.
+    Vibes.moreAfter(song)?.let { return it }
     val stats = TasteProfile.snapshot().values
     val recent = AppGraph.prefs.history.first().take(30).map { Recommender.titleKey(it.title) }
     val exclude = (recent + stats.filter { it.mostlySkipped }.map { Recommender.titleKey(it.song.title) } + Recommender.titleKey(song.title)).toSet()

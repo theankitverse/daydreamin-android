@@ -35,13 +35,22 @@ object AppGraph {
         this.prefs = prefs
         this.processStartAtMs = processStartAtMs
         com.daydreamin.app.data.taste.ListeningLog.init(filesDir)
+        com.daydreamin.app.data.recommend.Vibes.init(filesDir)
+        com.daydreamin.app.data.cloud.Account.init(filesDir)
     }
 
     fun startHomeFeed() {
         homeFeed = HomeFeedRepository().also { it.start() }
         com.daydreamin.app.data.taste.ListeningLog.track(appScope)
         com.daydreamin.app.data.scrobble.Scrobbler.start(appScope)
+        com.daydreamin.app.data.recommend.NewReleases.init()
+        com.daydreamin.app.data.devices.MyDevices.start(filesDir)
+        com.daydreamin.app.player.WeakConnection.follow(appScope)
+        com.daydreamin.app.data.download.DownloadCheck.start(appScope)
     }
+
+    /** What's on Home right now, if it has got that far. */
+    val homeFeedOrNull: com.daydreamin.app.data.recommend.HomeFeed? get() = if (::homeFeed.isInitialized) homeFeed.feed.value else null
 
     /** Home has something real to show — your mix, or what's popular where you are. */
     fun homeFeedReady(): Boolean = homeFeed.feed.value != null

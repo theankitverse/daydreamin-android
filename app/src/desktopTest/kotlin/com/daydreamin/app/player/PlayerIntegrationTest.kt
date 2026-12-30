@@ -63,7 +63,7 @@ class PlayerIntegrationTest {
     }
 
     private fun scenario() {
-        PlayerController.ensureConnected()
+        PlayerController.silent = true; PlayerController.ensureConnected()
 
         val results = runBlocking { YouTubeExtractorService.search("Tum Hi Ho Arijit Singh", limit = 5) }.map { it.toSong() }
         val song = results.first()

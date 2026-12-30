@@ -33,6 +33,7 @@ import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.DownloadDone
@@ -102,6 +103,7 @@ object SongActions {
     }
 
     fun addToQueue(song: Song) {
+        if (com.daydreamin.app.data.together.ListenTogether.isGuest) { com.daydreamin.app.data.together.ListenTogether.suggest(song); return }
         val meta = PlayerController.meta.value
         if (meta.currentSong == null) { PlayerController.playSong(song); return }
         when {
@@ -315,6 +317,7 @@ internal fun SongMenuCard(song: Song, onDismiss: () -> Unit, extra: List<SongMen
                         else -> "Cancel download"
                     },
                 ) { toggleDownload(song, download, downloadScope); onDismiss() }
+                MenuRow(Icons.Rounded.AutoAwesome, "Make a vibe like this") { com.daydreamin.app.ui.screens.vibe.Vibe.like(song); onDismiss() }
                 MenuRow(Icons.Rounded.Share, "Share") { Share.song(song); onDismiss() }
                 extra.forEach { a -> MenuRow(a.icon, a.label, destructive = a.destructive) { a.onClick(); onDismiss() } }
             } else {

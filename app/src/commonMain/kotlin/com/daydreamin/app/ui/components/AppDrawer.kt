@@ -14,7 +14,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.BarChart
+import androidx.compose.material.icons.rounded.Devices
+import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.Palette
@@ -60,6 +63,7 @@ fun AppDrawerContent(
     onHome: () -> Unit,
     onSearch: () -> Unit,
     onLibrary: () -> Unit,
+    onVibe: () -> Unit,
     onProfile: () -> Unit,
     onStatistics: () -> Unit,
     onTheme: () -> Unit,
@@ -87,9 +91,12 @@ fun AppDrawerContent(
                 DrawerItem("Home", Icons.Rounded.Home, onHome) to "home",
                 DrawerItem("Search", Icons.Rounded.Search, onSearch) to "search",
                 DrawerItem("Library", Icons.Rounded.LibraryMusic, onLibrary) to "library",
+                DrawerItem("Vibe", Icons.Rounded.AutoAwesome, onVibe) to "vibe",
             ).forEach { (item, route) -> DrawerRow(item, selected = currentRoute == route) }
             Box(Modifier.padding(horizontal = 12.dp, vertical = 10.dp).fillMaxWidth().height(0.7.dp).background(Color.White.copy(alpha = 0.08f)))
             listOf(
+                DrawerItem(devicesLabel(), Icons.Rounded.Devices) { DevicesFlow.show() } to "devices",
+                DrawerItem(togetherLabel(), Icons.Rounded.Groups) { TogetherFlow.show() } to "together",
                 DrawerItem("Statistics", Icons.Rounded.BarChart, onStatistics) to "statistics",
                 DrawerItem("Theme", Icons.Rounded.Palette, onTheme) to "theme_customize",
                 DrawerItem("Settings", Icons.Rounded.Settings, onSettings) to "settings",

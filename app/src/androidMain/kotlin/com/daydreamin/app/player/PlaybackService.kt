@@ -122,6 +122,13 @@ class PlaybackService : MediaLibraryService() {
             .setAudioAttributes(audioAttributes, /* handleAudioFocus = */ active)
             .setHandleAudioBecomingNoisy(active)
             .setMediaSourceFactory(DefaultMediaSourceFactory(dataSourceFactory))
+            // Loads up to five minutes ahead (usually the whole song) instead of 50 seconds, so a
+            // tunnel or a lift is played through. It's a few MB, and it's kept for replays anyway.
+            .setLoadControl(
+                androidx.media3.exoplayer.DefaultLoadControl.Builder()
+                    .setBufferDurationsMs(180_000, 300_000, androidx.media3.exoplayer.DefaultLoadControl.DEFAULT_BUFFER_FOR_PLAYBACK_MS, androidx.media3.exoplayer.DefaultLoadControl.DEFAULT_BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_MS)
+                    .build(),
+            )
             .build()
             .also { p ->
                 p.setAudioSessionId(audioSessionId)

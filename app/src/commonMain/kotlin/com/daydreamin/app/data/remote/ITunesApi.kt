@@ -14,6 +14,21 @@ interface ITunesApi {
         @Query("country") country: String,
     ): ItunesSearchResponse
 
+    /** An artist's albums and singles, the newest among them. */
+    @GET("search")
+    suspend fun albums(
+        @Query("term") artist: String,
+        @Query("entity") entity: String = "album",
+        @Query("attribute") attribute: String = "artistTerm",
+        @Query("sort") sort: String = "recent",
+        @Query("limit") limit: Int = 50,
+        @Query("country") country: String,
+    ): ItunesSearchResponse
+
+    /** The songs on an album. */
+    @GET("lookup")
+    suspend fun lookup(@Query("id") id: Long, @Query("entity") entity: String = "song", @Query("country") country: String): ItunesSearchResponse
+
     /** The iTunes Store's paid-download chart — only a fallback now; see [AppleChartsApi]. */
     @GET("{country}/rss/topsongs/limit=50/json")
     suspend fun chart(@retrofit2.http.Path("country") country: String): ItunesRssResponse
@@ -33,6 +48,8 @@ data class ItunesSearchItem(
     val artworkUrl100: String = "",
     val trackTimeMillis: Long = 0,
     val primaryGenreName: String = "Music",
+    val releaseDate: String = "",
+    val trackCount: Int = 0,
 )
 
 @Serializable

@@ -20,5 +20,7 @@ expect object Downloads {
     /** Returns the name of a playlist that still keeps it downloaded, if one does. */
     suspend fun remove(song: Song): String?
     fun retryFailed()
+    /** Fetches a kept song again from its [Song.videoId], in place of the file that is there. */
+    suspend fun replace(song: Song)
     suspend fun removeAll()
 }

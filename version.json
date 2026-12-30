@@ -1,9 +1,9 @@
 {
-  "versionCode": 25,
-  "versionName": "1.9.1",
+  "versionCode": 26,
+  "versionName": "1.10.0",
   "url": "https://github.com/theankitverse/daydreamin-android/releases/latest",
-  "notes": "The song you tap is the song that plays, search trusts what you type, and lyrics stay in time.",
-  "apkUrl": "https://github.com/theankitverse/daydreamin-android/releases/download/v1.9.1/Daydreamin.apk",
-  "apkSize": 5318349,
-  "sha256": "4dd261d62e3eeb98ad2cd84bf9d927282003c494c0b13d590b8cd1831196dc52"
+  "notes": "Sign in with Google, play on all your devices at once, listen together with friends, and smart downloads.",
+  "apkUrl": "https://github.com/theankitverse/daydreamin-android/releases/download/v1.10.0/Daydreamin.apk",
+  "apkSize": 6458807,
+  "sha256": "7e69b1668bd1e804e89e123d00831071360a4a920b8a6de1a67b046f3a833f25"
 }

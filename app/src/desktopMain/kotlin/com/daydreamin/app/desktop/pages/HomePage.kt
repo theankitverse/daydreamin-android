@@ -106,6 +106,8 @@ fun HomePage() {
     val history by vm.history.collectAsState()
     val liked by vm.liked.collectAsState()
     val playlists by vm.playlists.collectAsState()
+    val vibes by com.daydreamin.app.data.recommend.Vibes.state.collectAsState()
+    val releases by com.daydreamin.app.data.recommend.NewReleases.releases.collectAsState()
     val shared = com.daydreamin.app.desktop.components.LocalShared.current
     val nav = LocalNavigator.current
     val lead = feed?.let { it.mix.ifEmpty { it.topPicks } }?.firstOrNull()
@@ -148,6 +150,22 @@ fun HomePage() {
                 }
             }
             item(key = "vibe") { com.daydreamin.app.ui.screens.vibe.VibeCard(Modifier.padding(horizontal = DSpace.pagePad)) }
+            if (vibes.recent.isNotEmpty()) item(key = "vibes") {
+                Shelf("Your vibes", vibes.recent, onShowAll = null) { v, m ->
+                    CardTile(
+                        v.title, "Vibe · ${v.songs.size} songs",
+                        onOpen = { com.daydreamin.app.ui.screens.vibe.Vibe.open(v) },
+                        onPlay = { com.daydreamin.app.data.recommend.Vibes.play(v) },
+                        modifier = m, playing = playingId != null && vibes.playingId == v.id,
+                    ) { am -> Box(am.clip(RoundedCornerShape(6.dp))) { BoxWithConstraints { com.daydreamin.app.ui.components.Mosaic(v.songs, maxWidth) } } }
+                }
+            }
+            if (releases.isNotEmpty()) item(key = "releases") {
+                Column {
+                    Text("New from artists you play", style = DType.section, modifier = Modifier.padding(start = DSpace.pagePad, bottom = 14.dp))
+                    com.daydreamin.app.ui.components.NewReleasesShelf(releases, PaddingValues(horizontal = DSpace.pagePad), size = 170.dp, ink = DColors.ink)
+                }
+            }
             if (history.isNotEmpty()) item(key = "recent") {
                 val recent = history.distinctBy { it.playId }
                 Shelf("Recently played", recent, onShowAll = { nav.go(Route.History) }) { song, m -> SongCard(song, recent, playingId, m, withRadio = true) }
@@ -163,7 +181,7 @@ fun HomePage() {
                 }
             }
             item(key = "moods") {
-                Shelf("Browse by mood", moodCards, minTile = 200.dp, onShowAll = null) { mood, m -> MoodTile(mood.title, Color(mood.accent), m) { nav.go(Route.Mood(mood.title, mood.query)) } }
+                Shelf("Browse by mood", moodCards, minTile = 200.dp, onShowAll = null) { mood, m -> MoodTile(mood.title, Color(mood.accent), m) { com.daydreamin.app.ui.screens.vibe.Vibe.make(mood.query, mood.title) } }
             }
         }
         VerticalScrollbar(rememberScrollbarAdapter(state), Modifier.align(Alignment.CenterEnd).fillMaxHeight().padding(vertical = 4.dp))

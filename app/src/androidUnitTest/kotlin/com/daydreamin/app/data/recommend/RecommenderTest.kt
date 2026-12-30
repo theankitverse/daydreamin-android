@@ -42,8 +42,9 @@ class RecommenderTest {
         val a2 = Song(id = "a2", title = "A Two", artist = "Artist A - Topic")
         val b1 = Song(id = "b1", title = "B One", artist = "Artist B")
         val scores = Recommender.songScores(history = listOf(a1, a2, b1), liked = listOf(b1), stats = emptyMap())
-        val seeds = Recommender.seeds(scores)
-        assertEquals(listOf("b1", "a1"), seeds.map { it.song.playId })
+        // (Which of an artist's songs leads changes with the day.)
+        val days = listOf(0L, 1L).map { day -> Recommender.seeds(scores, day = day).map { it.song.playId } }
+        assertEquals(setOf(listOf("b1", "a1"), listOf("b1", "a2")), days.toSet())
     }
 
     @Test fun `songs you keep skipping never seed a mix`() {

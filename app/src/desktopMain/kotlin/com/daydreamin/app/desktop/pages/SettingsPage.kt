@@ -263,6 +263,9 @@ private fun WindowSettings() {
             enabled = tray,
         ) { DesktopSettings.songNotifications = it }
         Divider()
+        val alerts by AppGraph.prefs.releaseAlerts.collectAsState(initial = true)
+        ToggleSetting("New release alerts", "When an artist you play a lot puts out something new. Checked once a day while Daydreamin is open.", alerts) { on -> AppGraph.appScope.launch { AppGraph.prefs.setReleaseAlerts(on) } }
+        Divider()
         ToggleSetting(
             "Open Daydreamin when you sign in",
             if (LaunchAtLogin.available) "Starts with your computer, ready to play." else "Available in the installed app.",
@@ -285,6 +288,11 @@ private fun StorageSettings() {
     var confirmClear by remember { mutableStateOf(false) }
     Group {
         ToggleSetting("Download liked songs", "Off: songs download only when you choose Download. On: every song you like downloads by itself.", downloadLiked, onChange = vm::setDownloadLiked)
+        Divider()
+        val smart by AppGraph.prefs.smartDownloads.collectAsState(initial = false)
+        ToggleSetting("Smart downloads", "Keeps your mix and latest vibes ready to play offline, renewed once a day while Daydreamin is open.", smart, onChange = { on ->
+            AppGraph.appScope.launch { AppGraph.prefs.setSmartDownloads(on); if (on) com.daydreamin.app.data.download.SmartDownloads.renew() }
+        })
         Divider()
         val done = downloads.values.count { it.status == DownloadStatus.DONE }
         val bytes = remember(downloads.size, done) { Downloads.bytesUsed() }
@@ -326,7 +334,10 @@ private fun LibrarySettings() {
     val importLauncher = rememberPicker(PickKind.OPEN_BACKUP) { file -> if (file != null) vm.importLibrary(file) }
     val scope = rememberCoroutineScope()
     var confirm by remember { mutableStateOf<String?>(null) }
+    val account by com.daydreamin.app.data.cloud.Account.state.collectAsState()
     Group {
+        ActionSetting("Account and sync", com.daydreamin.app.ui.components.accountLine(account), if (account.email == null) "Sign in…" else "Open…") { com.daydreamin.app.ui.components.AccountFlow.show() }
+        Divider()
         ActionSetting("Export library", "Save your liked songs, playlists and history to a file you keep — or take them to another computer or your phone.", "Export…") {
             exportLauncher.launch("daydreamin-library-${SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())}.json")
         }

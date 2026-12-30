@@ -84,6 +84,9 @@ actual object PlayerController {
     /** The volume slider's position, 0–1. */
     val volume: StateFlow<Float> = _volume
 
+    /** For development: plays without a sound, leaving the volume setting alone. */
+    var silent = false
+
     fun setVolume(level: Float) {
         val v = level.coerceIn(0f, 1f)
         _volume.value = v
@@ -91,6 +94,8 @@ actual object PlayerController {
         engine.volume = v * v
         settings.putFloat("volume", v)
     }
+
+    actual val wantsToPlay: Boolean get() = _meta.value.isPlaying
 
     actual suspend fun awaitReady() { ensureConnected() }
 
@@ -102,7 +107,7 @@ actual object PlayerController {
             launch { prefs.crossfadeSeconds.collect { engine.crossfadeMs = it * 1000L } }
             launch { prefs.equalizerPreset.collect { engine.eqPreset = EqPreset.fromLabel(it) } }
             launch { prefs.audioNormalization.collect { engine.boost = it } }
-            engine.volume = _volume.value * _volume.value
+            engine.volume = if (silent) 0f else _volume.value * _volume.value
             restore()
             tick()
         }
@@ -415,6 +420,10 @@ actual object PlayerController {
         }
     }
 
+    actual fun heardAtMs(): Long? = if (engine.current != null) engine.positionMs else null
+
+    actual fun alignBy(ms: Long): Long? = if (engine.shift(ms)) kotlin.math.abs(ms).coerceAtMost(5_000) + 400 else null
+
     actual fun next() {
         scope.launch {
             noteEarlySkip()
@@ -475,6 +484,8 @@ actual object PlayerController {
     actual fun removeFromQueue(song: Song) = edit { m -> m.copy(queue = m.queue.filterNot { it.playId == song.playId }) }
 
     actual fun clearQueue() = edit { it.copy(queue = emptyList()) }
+
+    actual fun setQueue(songs: List<Song>) = edit { m -> m.copy(queue = songs.distinctBy { it.playId }.filterNot { it.playId == m.currentSong?.playId }) }
 
     actual fun playQueueItemAt(index: Int) {
         scope.launch {

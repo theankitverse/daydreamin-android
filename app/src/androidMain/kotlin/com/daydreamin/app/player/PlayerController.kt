@@ -141,6 +141,8 @@ actual object PlayerController {
     /** Safe to call from anywhere, any number of times — the Service calls this itself on
      *  creation (so playback ownership, including restoration, never depends on any UI ever
      *  having opened), and the UI calls it too when it does open; whichever runs first wins. */
+    actual val wantsToPlay: Boolean get() = controller?.playWhenReady == true || (pendingStartMediaId != null && !pendingStartIsRestore)
+
     actual fun ensureConnected() = ensureConnected(com.daydreamin.app.DaydreaminApp.instance)
 
     /** Connected to the playback service (a widget's press from a closed app waits for this). */
@@ -164,7 +166,7 @@ actual object PlayerController {
             attachListener()
             startTicker()
             connecting = false
-            NetworkWatch.watchForChanges(app) { onNetworkChanged() }
+            NetworkWatch.watchForChanges(app, "player") { onNetworkChanged() }
             restoreIfNeeded()
         }, MoreExecutors.directExecutor())
     }
@@ -975,9 +977,26 @@ actual object PlayerController {
     }
 
     actual fun seekTo(ms: Long) {
+        aligning?.cancel()
         controller?.seekTo(ms)
         _progress.update { it.copy(positionMs = ms) }
         persistSnapshotSoon()
+    }
+
+    actual fun heardAtMs(): Long? = controller?.takeIf { it.currentMediaItem?.mediaId == _meta.value.currentSong?.playId }?.currentPosition
+
+    private var aligning: Job? = null
+    /** A touch faster or slower for a few seconds, at the same pitch: 4% isn't heard, and nothing is skipped. */
+    actual fun alignBy(ms: Long): Long? {
+        val c = controller ?: return null
+        if (kotlin.math.abs(ms) > 300 || !c.isPlaying) return null
+        aligning?.cancel()
+        val takes = kotlin.math.abs(ms) * 25
+        aligning = scope.launch {
+            c.setPlaybackSpeed(if (ms > 0) 1.04f else 0.96f)
+            try { delay(takes) } finally { c.setPlaybackSpeed(1f) }
+        }
+        return takes
     }
 
     /** History first, then the play count — in one coroutine, so the two never disagree about order. */
@@ -1096,6 +1115,14 @@ actual object PlayerController {
         _meta.update { it.copy(queue = emptyList()) }
         prepareUpcoming()
         persistSnapshotSoon()
+    }
+
+    actual fun setQueue(songs: List<Song>) {
+        scope.launch { // (the player may only be touched from the main thread)
+            _meta.update { m -> m.copy(queue = songs.distinctBy { it.playId }.filterNot { it.playId == m.currentSong?.playId }) }
+            prepareUpcoming()
+            persistSnapshotSoon()
+        }
     }
 
     actual fun playQueueItemAt(index: Int) {

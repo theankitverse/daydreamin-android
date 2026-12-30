@@ -18,6 +18,9 @@ object AppInfo {
     /** This app's Last.fm key, added at build time. Blank in a build without one: no Last.fm then. */
     var lastFmKey: String = ""
     var lastFmSecret: String = ""
+    /** Google sign-in on a computer, added at build time the same way. Blank: no Google button. */
+    var googleClient: String = ""
+    var googleSecret: String = ""
     /** "Android", "macOS", "Windows", "Linux". */
     var platformName: String = "Android"
 }

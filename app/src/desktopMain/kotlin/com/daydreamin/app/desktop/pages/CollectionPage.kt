@@ -267,13 +267,6 @@ private fun collectionFor(route: Route): Collection {
             Collection("History", "Recently played", null, history, { IconTile(Icons.Rounded.History, it) }, emptyText = "Songs you play show up here.")
         }
         is Route.Collection -> Collection(route.kind, route.title, route.subtitle, route.songs, { Mosaic(route.songs, it) })
-        is Route.Mood -> {
-            val vm: HomeViewModel = composeViewModel { HomeViewModel() }
-            val browse by vm.browse.collectAsState()
-            LaunchedEffect(route) { vm.openMood(MoodCard(route.title, route.query, 0xFF8B7CF6)) }
-            val songs = browse?.takeIf { it.mood.title == route.title && !it.loading }?.songs
-            Collection("Mood", route.title, "Songs for this mood", songs, { s -> songs?.let { Mosaic(it, s) } ?: IconTile(Icons.Rounded.Shuffle, s) }, emptyText = browse?.error ?: "Nothing found for this mood right now.")
-        }
         is Route.Artist -> {
             val songs by produceState<List<Song>?>(null, route) {
                 val all = AppGraph.repository.smartSearch(route.name).getOrDefault(emptyList())

@@ -158,6 +158,7 @@ private fun NowPlayingView(song: Song, queue: List<Song>) {
         }
         meta.streamQuality?.let { Text(it, style = DType.small.copy(color = DColors.ink.copy(alpha = 0.4f)), modifier = Modifier.padding(top = 4.dp)) }
         Spacer(Modifier.height(20.dp))
+        com.daydreamin.app.ui.screens.vibe.VibeStrip(Modifier.padding(bottom = 12.dp), ink = DColors.ink, onInk = DColors.onInk)
         queue.firstOrNull()?.let { next ->
             Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(DColors.ink.copy(alpha = 0.06f)).padding(12.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -180,6 +181,7 @@ internal fun QueueView(song: Song, queue: List<Song>) {
     Box(Modifier.fillMaxSize()) {
         LazyColumn(state = state, modifier = Modifier.fillMaxSize().padding(horizontal = 8.dp), contentPadding = PaddingValues(bottom = 12.dp)) {
             item { Text("Now playing", style = DType.panelTitle, modifier = Modifier.padding(start = 8.dp, top = 8.dp, bottom = 6.dp)) }
+            item(key = "vibe") { com.daydreamin.app.ui.screens.vibe.VibeStrip(Modifier.padding(horizontal = 4.dp, vertical = 6.dp), ink = DColors.ink, onInk = DColors.onInk) }
             item { QueueRow(song, current = true, onPlay = { PlayerController.togglePlayPause() }, onRemove = null, onTop = null) }
             item {
                 Row(Modifier.fillMaxWidth().padding(start = 8.dp, top = 16.dp, bottom = 6.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {

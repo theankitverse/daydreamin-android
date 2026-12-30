@@ -63,6 +63,7 @@ class DaydreaminApp : Application(), coil3.SingletonImageLoader.Factory {
         AppInfo.lastFmKey = BuildConfig.LASTFM_KEY
         AppInfo.lastFmSecret = BuildConfig.LASTFM_SECRET
         AppInfo.platformName = "Android"
+        com.daydreamin.app.data.cloud.CloudConfig.testServer = BuildConfig.CLOUD_URL.ifEmpty { null }
         TasteProfile.init(filesDir)
         val prefsStart = SystemClock.elapsedRealtime()
         AppGraph.init(filesDir, AppPreferences(this), processStartAtMs)
@@ -92,6 +93,9 @@ class DaydreaminApp : Application(), coil3.SingletonImageLoader.Factory {
         // Loads the last personal mix from disk straight away (Home shows it on the first frame),
         // then rebuilds it in the background if it's stale.
         AppGraph.startHomeFeed()
+
+        // Once a day in the background: smart downloads (on Wi-Fi), and new releases by artists you play.
+        com.daydreamin.app.work.DailyJob.schedule(this)
 
         // The home-screen widget follows the player from here on.
         com.daydreamin.app.widget.WidgetState.follow(appScope)

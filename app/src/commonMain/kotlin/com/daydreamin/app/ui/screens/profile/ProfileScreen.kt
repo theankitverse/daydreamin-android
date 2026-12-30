@@ -48,6 +48,7 @@ import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -110,7 +111,7 @@ private fun topArtist(history: List<Song>): TopArtist? =
 /**
  * You, as a listener: your collection at a glance, the artist you've been playing most lately,
  * what you played last — lit by that artist's artwork — and the ways into Statistics, Theme and
- * Settings. Everything here comes from what the app keeps on this device.
+ * Settings, and your account if you want one.
  */
 @Composable
 fun ProfileScreen(
@@ -203,6 +204,9 @@ fun ProfileScreen(
             }
             item {
                 Column(Modifier.padding(top = Space.section)) {
+                    val account by com.daydreamin.app.data.cloud.Account.state.collectAsState()
+                    LinkRow(Icons.Rounded.Sync, if (account.email == null) "Sync your devices" else "Account and sync", if (account.email == null) "Your library on phone and computer" else com.daydreamin.app.ui.components.accountLine(account)) { com.daydreamin.app.ui.components.AccountFlow.show() }
+                    Hairline()
                     LinkRow(Icons.Rounded.AutoAwesome, "Your Year in Music", "Your top songs, habits and listener type") { com.daydreamin.app.ui.screens.recap.RecapLauncher.show() }
                     LinkRow(Icons.Rounded.BarChart, "Statistics", "Your listening, in numbers", onStatistics)
                     Hairline()

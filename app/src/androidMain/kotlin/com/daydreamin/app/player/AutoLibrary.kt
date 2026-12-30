@@ -13,6 +13,7 @@ import androidx.media3.session.MediaSession
 import androidx.media3.session.SessionError
 import androidx.media3.session.SessionResult
 import com.daydreamin.app.AppGraph
+import com.daydreamin.app.data.recommend.Vibes
 import com.daydreamin.app.data.model.Song
 import com.google.common.collect.ImmutableList
 import com.google.common.util.concurrent.Futures
@@ -30,6 +31,8 @@ private const val LIKED = "liked"
 private const val RECENT = "recent"
 private const val PLAYLISTS = "playlists"
 private const val PLAYLIST = "playlist/"
+private const val VIBES = "vibes"
+private const val VIBE = "vibe/"
 private const val SEARCH = "search"
 private const val PICK_GRACE_MS = 2_000L
 /** A song in a list: "song|<list>|<place in it>". */
@@ -123,7 +126,9 @@ class AutoLibrary(private val scope: CoroutineScope) : MediaLibrarySession.Callb
     }
 
     private suspend fun children(parentId: String): List<MediaItem> = when (parentId) {
-        ROOT -> listOf(folder(MIX, "Your Daydream Mix"), folder(LIKED, "Liked songs"), folder(RECENT, "Recently played"), folder(PLAYLISTS, "Playlists"))
+        ROOT -> listOf(folder(MIX, "Your Daydream Mix"), folder(LIKED, "Liked songs"), folder(RECENT, "Recently played"), folder(PLAYLISTS, "Playlists")) +
+            listOfNotNull(folder(VIBES, "Your vibes").takeIf { Vibes.state.value.recent.isNotEmpty() })
+        VIBES -> Vibes.state.value.recent.map { folder(VIBE + it.id, it.title, it.songs.firstOrNull()?.artworkUrl) }
         PLAYLISTS -> AppGraph.prefs.playlists.first().map { folder(PLAYLIST + it.id, it.name, it.coverUrl ?: it.songs.firstOrNull()?.artworkUrl) }
         else -> songItems(parentId, songsIn(parentId))
     }
@@ -133,6 +138,7 @@ class AutoLibrary(private val scope: CoroutineScope) : MediaLibrarySession.Callb
         list == LIKED -> AppGraph.prefs.likedSongs.first()
         list == RECENT -> AppGraph.prefs.history.first()
         list == SEARCH -> searchResults
+        list.startsWith(VIBE) -> Vibes.find(list.removePrefix(VIBE))?.songs.orEmpty()
         list.startsWith(PLAYLIST) -> AppGraph.prefs.playlists.first().firstOrNull { it.id == list.removePrefix(PLAYLIST) }?.songs.orEmpty()
         else -> emptyList()
     }

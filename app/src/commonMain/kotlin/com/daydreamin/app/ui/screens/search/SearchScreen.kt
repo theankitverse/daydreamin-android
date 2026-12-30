@@ -42,6 +42,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.BookmarkBorder
 import androidx.compose.material.icons.rounded.ChevronRight
@@ -103,6 +104,8 @@ import com.daydreamin.app.ui.components.Toaster
 import com.daydreamin.app.ui.components.pressable
 import com.daydreamin.app.ui.components.shimmer
 import com.daydreamin.app.ui.screens.home.moodCards
+import com.daydreamin.app.ui.screens.vibe.Vibe
+import com.daydreamin.app.ui.screens.vibe.VibeSuggestion
 import com.daydreamin.app.ui.theme.ArtworkLight
 import com.daydreamin.app.ui.theme.BgBase
 import com.daydreamin.app.ui.theme.BrandViolet
@@ -204,7 +207,7 @@ fun SearchScreen(contentPadding: PaddingValues, onOpenPlayer: () -> Unit) {
                         onHistory = { vm.searchAgain(it); keyboard?.hide(); focusManager.clearFocus() },
                         onRemoveHistory = vm::removeFromHistory,
                         onClearHistory = vm::clearHistory,
-                        onMood = { vm.onQueryChange(it, fromUser = false); keyboard?.hide(); focusManager.clearFocus() },
+                        onMood = { keyboard?.hide(); focusManager.clearFocus(); Vibe.make(it.query, it.title) },
                         scroll = hideKeyboardOnScroll,
                     )
                     Phase.LOADING -> ResultsSkeleton()
@@ -219,6 +222,9 @@ fun SearchScreen(contentPadding: PaddingValues, onOpenPlayer: () -> Unit) {
                         icon = Icons.Rounded.SearchOff,
                         title = "No matches for “${state.query.trim()}”",
                         body = "Check the spelling, or try a line you remember from the lyrics.",
+                        action = "Make a vibe of it",
+                        onAction = { vm.commitSearch(); Vibe.make(state.query) },
+                        actionIcon = Icons.Rounded.AutoAwesome,
                     )
                     Phase.RESULTS -> Results(
                         state = state,
@@ -298,7 +304,7 @@ private fun IdleMoods(
     onHistory: (String) -> Unit,
     onRemoveHistory: (String) -> Unit,
     onClearHistory: () -> Unit,
-    onMood: (String) -> Unit,
+    onMood: (com.daydreamin.app.ui.screens.home.MoodCard) -> Unit,
     scroll: NestedScrollConnection,
 ) {
     LazyColumn(Modifier.fillMaxSize().nestedScroll(scroll), contentPadding = PaddingValues(top = Space.l, bottom = bottom)) {
@@ -345,7 +351,7 @@ private fun IdleMoods(
                         Modifier
                             .weight(1f)
                             .height(64.dp)
-                            .pressable(onClick = { onMood(mood.query) })
+                            .pressable(onClick = { onMood(mood) })
                             .glass(Radius.cardShape, Glass.Clear)
                             .background(Brush.horizontalGradient(listOf(Color(mood.accent).copy(alpha = 0.16f), Color.Transparent)))
                             .padding(start = 14.dp, end = 12.dp),
@@ -407,10 +413,14 @@ private fun Results(
                         // Can be empty for a moment: this list stays composed while it animates out
                         // after a new search comes back with nothing.
                         val top = state.songs.firstOrNull() ?: return@LazyColumn
+                        val vibe = vm.soundsLikeVibe(state)
+                        val songFirst = vm.topIsNamedThat(state)
+                        if (vibe && !songFirst) item(key = "vibe") { VibeSuggestion(state.resultsFor.orEmpty(), Modifier.padding(horizontal = Space.gutter).padding(bottom = Space.s)) }
                         item(key = "top-" + top.playId) {
                             val np = nowPlaying()
                             TopResult(top, light, isCurrent = np.playId == top.playId, isPlaying = np.isPlaying, onPlay = { play(top) })
                         }
+                        if (vibe && songFirst) item(key = "vibe") { VibeSuggestion(state.resultsFor.orEmpty(), Modifier.padding(horizontal = Space.gutter).padding(top = Space.s)) }
                         if (state.songs.size > 1) {
                             item(key = "songs-title") {
                                 Text("Songs", style = MaterialTheme.typography.titleLarge, color = Color.White, modifier = Modifier.padding(start = Space.gutter, top = Space.l, bottom = Space.xs))
@@ -615,7 +625,7 @@ private fun SkeletonRow() {
 }
 
 @Composable
-private fun Message(icon: ImageVector, title: String, body: String, action: String? = null, onAction: (() -> Unit)? = null, fill: Boolean = true) {
+private fun Message(icon: ImageVector, title: String, body: String, action: String? = null, onAction: (() -> Unit)? = null, fill: Boolean = true, actionIcon: ImageVector = Icons.Rounded.Refresh) {
     Column(
         (if (fill) Modifier.fillMaxSize() else Modifier.fillMaxWidth()).padding(horizontal = 40.dp, vertical = 56.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -630,7 +640,7 @@ private fun Message(icon: ImageVector, title: String, body: String, action: Stri
         Text(body, style = MaterialTheme.typography.bodyMedium, color = Color.White.copy(alpha = 0.6f), textAlign = TextAlign.Center)
         if (action != null && onAction != null) {
             Spacer(Modifier.height(20.dp))
-            SolidPillButton(label = action, icon = Icons.Rounded.Refresh, onClick = onAction)
+            SolidPillButton(label = action, icon = actionIcon, onClick = onAction)
         }
     }
 }

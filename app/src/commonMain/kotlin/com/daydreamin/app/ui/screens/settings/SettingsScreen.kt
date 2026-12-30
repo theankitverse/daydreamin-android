@@ -58,6 +58,8 @@ import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.NewReleases
 import androidx.compose.material.icons.rounded.Sensors
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.NewReleases
 import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -230,6 +232,18 @@ fun SettingsScreen(onBack: () -> Unit) {
                     onChange = vm::setDownloadLiked,
                 )
             }
+            item { Hairline() }
+            item {
+                val smart by com.daydreamin.app.AppGraph.prefs.smartDownloads.collectAsState(initial = false)
+                val scope = com.daydreamin.app.AppGraph.appScope
+                ToggleRow(
+                    icon = Icons.Rounded.AutoAwesome,
+                    title = "Smart downloads",
+                    body = "Keeps your mix and latest vibes ready to play offline, renewed about once a day on Wi-Fi.",
+                    checked = smart,
+                    onChange = { on -> scope.launch { com.daydreamin.app.AppGraph.prefs.setSmartDownloads(on); if (on) com.daydreamin.app.data.download.SmartDownloads.renew() } },
+                )
+            }
             // A computer has no mobile data plan to save, and doesn't keep streamed songs for replay.
             if (!isDesktop) item { Hairline() }
             if (!isDesktop) item {
@@ -268,6 +282,17 @@ fun SettingsScreen(onBack: () -> Unit) {
 
             // ---- Library
             item { Section("Your library") }
+            item {
+                val account by com.daydreamin.app.data.cloud.Account.state.collectAsState()
+                ActionRow(
+                    icon = Icons.Rounded.CloudDone,
+                    title = "Account and sync",
+                    body = com.daydreamin.app.ui.components.accountLine(account),
+                    action = if (account.email == null) "Sign in" else "Open",
+                    onClick = { com.daydreamin.app.ui.components.AccountFlow.show() },
+                )
+            }
+            item { Hairline() }
             if (com.daydreamin.app.platform.AutoBackup.isSupported) {
                 item {
                     val at by vm.autoBackupAt.collectAsState()
@@ -310,6 +335,18 @@ fun SettingsScreen(onBack: () -> Unit) {
                         Spacer(Modifier.height(0.dp))
                     }
                 }
+            }
+
+            item { Section("Notifications") }
+            item {
+                val alerts by com.daydreamin.app.AppGraph.prefs.releaseAlerts.collectAsState(initial = true)
+                ToggleRow(
+                    icon = Icons.Rounded.NewReleases,
+                    title = "New release alerts",
+                    body = "When an artist you play a lot puts out something new. Checked about once a day.",
+                    checked = alerts,
+                    onChange = { on -> com.daydreamin.app.AppGraph.appScope.launch { com.daydreamin.app.AppGraph.prefs.setReleaseAlerts(on) } },
+                )
             }
 
             // ---- About
@@ -541,7 +578,7 @@ internal fun AboutCard() {
             Text("Version ${AppInfo.versionName}", style = MaterialTheme.typography.bodySmall, color = Muted)
             Spacer(Modifier.height(6.dp))
             Text(
-                "Music streamed straight from YouTube and found on this device — no account, and no server of ours in between.",
+                "Music streamed straight from YouTube and found on this device, with no server of ours in between. An account is optional, and only syncs your library.",
                 style = MaterialTheme.typography.bodySmall,
                 color = Color.White.copy(alpha = 0.7f),
             )

@@ -18,8 +18,7 @@ sealed interface Route {
     data class Playlist(val id: String) : Route
     /** A list that came from somewhere else — a mood, a Home shelf's "Show all", an artist's songs. */
     data class Collection(val title: String, val subtitle: String?, val songs: List<Song>, val kind: String = "Collection") : Route
-    /** A mood from Home: its songs are looked up when it opens. */
-    data class Mood(val title: String, val query: String) : Route
+    data object Vibe : Route
     /** An artist's songs, looked up when it opens. */
     data class Artist(val name: String) : Route
     /** A YouTube playlist from Search: its tracks are loaded when it opens. */

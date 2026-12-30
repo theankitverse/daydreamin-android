@@ -165,6 +165,7 @@ internal class Crossfader(
             spare.stop()
             spare.clearMediaItems()
         }
+        spare.setPlaybackSpeed(1f) // (it may have been catching up with another device when it handed over)
         spare.volume = baseVolume()
         active.volume = baseVolume()
         phase = Phase.IDLE

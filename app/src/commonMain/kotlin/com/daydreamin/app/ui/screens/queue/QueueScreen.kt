@@ -281,6 +281,7 @@ fun QueueScreen(visibility: AnimatedVisibilityScope, onBack: () -> Unit) {
                             )
                         }
                     }
+                    item(key = "vibe") { com.daydreamin.app.ui.screens.vibe.VibeStrip(Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp)) }
                     item(key = "next-title") {
                         Row(
                             modifier = Modifier.fillMaxWidth().padding(start = 24.dp, end = 16.dp, top = 26.dp, bottom = 6.dp),

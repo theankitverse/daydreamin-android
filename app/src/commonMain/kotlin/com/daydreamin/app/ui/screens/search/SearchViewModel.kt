@@ -51,6 +51,15 @@ class SearchViewModel : ViewModel() {
     private val prefs = AppGraph.prefs
     val history: StateFlow<List<String>> = prefs.searchHistory.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
+    /** Whether the results on screen are for words that read like a mood. */
+    fun soundsLikeVibe(state: SearchUiState): Boolean = state.resultsFor?.let(com.daydreamin.app.data.recommend.VibeMaker::soundsLikeVibe) == true
+
+    /** The song on top is called just that ("Night Changes"; but also some "Rainy Night Drive"): it keeps its place above the offer of a vibe. */
+    fun topIsNamedThat(state: SearchUiState): Boolean {
+        val fold = com.daydreamin.app.data.repository.SearchRanking::fold
+        return fold(state.resultsFor.orEmpty()) in fold(state.songs.firstOrNull()?.title.orEmpty())
+    }
+
     /** Whether the query on screen is one you typed — a mood card or an artist row fills it in for you. */
     private var typedByUser = false
 
