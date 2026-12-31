@@ -47,7 +47,8 @@ liquid-glass design. The same app runs on your phone and your computer.
   history and vibes match on your phone and computer. The app works fine without it.
 - **Your devices:** play the same song on your phone and computer at the same moment, and control
   it from either.
-- **Listen together:** open a room, share its code, and friends hear what you hear.
+- **Listen together:** open a room from Home or the player, send friends the link or code, and
+  everyone hears the same song at the same moment. Friends can add songs, skip, and send emojis.
 - **Ready for bad internet:** smart downloads keep your mix on the device, and your downloads take
   over when the connection is too weak.
 - **New releases** from the artists you play most, with an alert if you like.

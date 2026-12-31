@@ -34,18 +34,23 @@
   var params = new URLSearchParams(location.search);
   var v = params.get("v"), q = params.get("q");
   function name(key) { var value = params.get(key); return value ? "&" + key + "=" + encodeURIComponent(value.slice(0, 120)) : ""; }
-  var query = v && /^[A-Za-z0-9_-]{11}$/.test(v) ? "v=" + v + name("t") + name("a") : q ? "q=" + encodeURIComponent(q.slice(0, 200)) : "";
+  var room = params.get("r");
+  if (room && /^[A-Za-z0-9]{6}$/.test(room)) document.getElementById("note").textContent = "A friend invited you to listen together. If you don't have the app yet, get it, then open Listen together and type " + room.toUpperCase() + ".";
+  else room = null;
+  var query = room ? "r=" + room : v && /^[A-Za-z0-9_-]{11}$/.test(v) ? "v=" + v + name("t") + name("a") : q ? "q=" + encodeURIComponent(q.slice(0, 200)) : "";
   var path = "song" + (query ? "?" + query : "");
   var android = /Android/i.test(navigator.userAgent);
+  // (No app on this phone: back here with an invitation, as its code is needed once the app is in.)
+  var otherwise = room ? location.origin + location.pathname + "?r=" + room + "&stay=1" : download;
   var target = android
-    ? "intent://" + path + "#Intent;scheme=daydreamin;package=com.daydreamin.app;S.browser_fallback_url=" + encodeURIComponent(download) + ";end"
+    ? "intent://" + path + "#Intent;scheme=daydreamin;package=com.daydreamin.app;S.browser_fallback_url=" + encodeURIComponent(otherwise) + ";end"
     : "daydreamin://" + path;
   document.getElementById("open").href = target;
 
   // Tried once the page can be seen: a page opened in a background tab waits its turn.
   var left = false, started = false;
   function attempt() {
-    if (started || document.hidden) return;
+    if (started || document.hidden || params.get("stay")) return;
     started = true;
     function gone() { left = true; }
     window.addEventListener("blur", gone);
@@ -53,7 +58,8 @@
     document.addEventListener("visibilitychange", function () { if (document.hidden) gone(); });
     location.href = target;
     // Nothing took the link: this device doesn't have the app.
-    setTimeout(function () { if (!left) location.replace(download); }, 1800);
+    // (With an invitation the page stays, for its code.)
+    setTimeout(function () { if (!left && !room) location.replace(download); }, 1800);
   }
   document.addEventListener("visibilitychange", attempt);
   attempt();

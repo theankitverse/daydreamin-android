@@ -1,5 +1,7 @@
 package com.daydreamin.app.ui.components
 
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
@@ -73,6 +75,8 @@ fun DaydreaminBottomBar(currentRoute: String?, onSelect: (String) -> Unit) {
     val selectedIndex = tabs.indexOfFirst { it.route == currentRoute }
     BoxWithConstraints(
         modifier = Modifier
+            // A tap just beside or under a tab stays here, rather than playing the song hidden behind the bar.
+            .pointerInput(Unit) { detectTapGestures { } }
             .fillMaxWidth()
             .navigationBarsPadding()
             .height(BarHeight)

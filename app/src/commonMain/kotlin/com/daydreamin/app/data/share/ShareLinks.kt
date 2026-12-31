@@ -1,6 +1,7 @@
 package com.daydreamin.app.data.share
 
 import com.daydreamin.app.data.model.Song
+import com.daydreamin.app.data.together.ListenTogether
 import java.net.URLDecoder
 import java.net.URLEncoder
 
@@ -11,6 +12,8 @@ sealed interface SharedLink {
     data class Search(val query: String) : SharedLink
     /** Just the app: a link shared with a playlist or a recap. */
     data object App : SharedLink
+    /** A friend's Listen together room. */
+    data class Room(val code: String) : SharedLink
 }
 
 /**
@@ -33,6 +36,8 @@ object ShareLinks {
         else PAGE + "?q=" + encoded("${song.artist} ${song.title}".take(MAX_QUERY))
     }
 
+    fun forRoom(code: String) = "$PAGE?r=$code"
+
     /** The first of our links in [text] (a message may have words around it). Anything else is null. */
     fun parse(text: String): SharedLink? {
         val link = ourLink.find(text)?.value ?: return null
@@ -42,6 +47,7 @@ object ShareLinks {
         }.toMap()
         fun name(key: String) = params[key]?.trim()?.take(MAX_NAME)?.takeIf { it.isNotEmpty() }
         params["v"]?.takeIf { videoId.matches(it) }?.let { return SharedLink.Video(it, name("t"), name("a")) }
+        params["r"]?.let(ListenTogether::cleanCode)?.takeIf { it.length == ListenTogether.CODE_LENGTH }?.let { return SharedLink.Room(it) }
         params["q"]?.trim()?.takeIf { it.isNotEmpty() }?.let { return SharedLink.Search(it.take(MAX_QUERY)) }
         return SharedLink.App
     }

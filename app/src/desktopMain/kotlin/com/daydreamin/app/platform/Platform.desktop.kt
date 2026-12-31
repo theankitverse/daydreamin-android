@@ -22,6 +22,9 @@ actual object Log {
 
 actual fun elapsedRealtime(): Long = System.nanoTime() / 1_000_000
 
+// (A computer keeps its clock right all along, and the other one stands still while it sleeps.)
+actual fun steadyMillis(): Long = System.currentTimeMillis()
+
 // A computer rarely has no connection at all, and a wrong "offline" is worse than a wrong "online".
 actual fun isOnline(): Boolean = true
 
@@ -73,6 +76,17 @@ actual fun openUrl(url: String, failMessage: String) {
     }.getOrDefault(false)
     if (!opened) Toaster.show(failMessage)
 }
+
+actual fun shareText(text: String, copied: String) {
+    val done = runCatching { Toolkit.getDefaultToolkit().systemClipboard.setContents(StringSelection(text), null) }.isSuccess
+    Toaster.show(if (done) copied else "Couldn't copy it")
+}
+
+// (A computer that's asleep isn't playing along anyway.)
+actual fun keepAwake(on: Boolean) = Unit
+
+// (Its connection is noticed to be gone by not being heard on: see ListenTogether.)
+actual fun whenNetworkChanges(who: String, onChange: () -> Unit) = Unit
 
 /** A computer has no UPI app: copy the ID so it can be sent to a phone, and say how to pay it. */
 actual fun donateViaUpi(upiId: String) {

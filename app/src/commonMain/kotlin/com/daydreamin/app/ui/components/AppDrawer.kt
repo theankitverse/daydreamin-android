@@ -92,11 +92,11 @@ fun AppDrawerContent(
                 DrawerItem("Search", Icons.Rounded.Search, onSearch) to "search",
                 DrawerItem("Library", Icons.Rounded.LibraryMusic, onLibrary) to "library",
                 DrawerItem("Vibe", Icons.Rounded.AutoAwesome, onVibe) to "vibe",
+                DrawerItem(togetherLabel(), Icons.Rounded.Groups) { TogetherFlow.show() } to "together",
             ).forEach { (item, route) -> DrawerRow(item, selected = currentRoute == route) }
             Box(Modifier.padding(horizontal = 12.dp, vertical = 10.dp).fillMaxWidth().height(0.7.dp).background(Color.White.copy(alpha = 0.08f)))
             listOf(
                 DrawerItem(devicesLabel(), Icons.Rounded.Devices) { DevicesFlow.show() } to "devices",
-                DrawerItem(togetherLabel(), Icons.Rounded.Groups) { TogetherFlow.show() } to "together",
                 DrawerItem("Statistics", Icons.Rounded.BarChart, onStatistics) to "statistics",
                 DrawerItem("Theme", Icons.Rounded.Palette, onTheme) to "theme_customize",
                 DrawerItem("Settings", Icons.Rounded.Settings, onSettings) to "settings",

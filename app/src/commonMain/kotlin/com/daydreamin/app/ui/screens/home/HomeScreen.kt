@@ -175,6 +175,9 @@ fun HomeScreen(
     val meta = PlayerController.meta.collectAsState()
     val nowPlaying by remember { derivedStateOf { NowPlaying(meta.value.currentSong?.playId, meta.value.isPlaying) } }
 
+    val room = com.daydreamin.app.data.together.ListenTogether.room.collectAsState()
+    val inRoom by remember { derivedStateOf { room.value != null } }
+
     val lead = feed?.heroMix?.firstOrNull() ?: history.firstOrNull()
     val light = rememberArtworkLight(lead?.cover?.ifBlank { lead.artworkUrl }, fallback = DefaultLight)
 
@@ -210,6 +213,9 @@ fun HomeScreen(
                     com.daydreamin.app.ui.screens.recap.RecapBanner(Modifier.padding(horizontal = Space.gutter).padding(bottom = Space.m))
                 }
                 item(key = "greeting") { Greeting() }
+                if (inRoom) item(key = "room") {
+                    com.daydreamin.app.ui.components.TogetherCard(Modifier.animateItem().padding(horizontal = Space.gutter).padding(bottom = Space.l))
+                }
                 if (feed?.isPopular == true || (feed == null && hasTaste == false)) {
                     item(key = "taste-hint") { TasteHint(Modifier.animateItem()) }
                 }
@@ -220,6 +226,12 @@ fun HomeScreen(
                     light = light,
                     nowPlaying = { nowPlaying },
                     onRefresh = vm::refreshMix,
+                    // (Right under the mix, so it's seen without scrolling.)
+                    underMix = {
+                        if (!inRoom) item(key = "together") {
+                            com.daydreamin.app.ui.components.TogetherCard(Modifier.animateItem().padding(horizontal = Space.gutter).padding(top = Space.m))
+                        }
+                    },
                 )
                 item(key = "vibe") {
                     com.daydreamin.app.ui.screens.vibe.VibeCard(Modifier.animateItem().padding(horizontal = Space.gutter).padding(top = Space.section))
@@ -280,6 +292,7 @@ private fun LazyListScope.forYou(
     light: ArtworkLight,
     nowPlaying: () -> NowPlaying,
     onRefresh: () -> Unit,
+    underMix: LazyListScope.() -> Unit,
 ) {
     when {
         feed != null && feed.topPicks.isNotEmpty() -> {
@@ -287,6 +300,7 @@ private fun LazyListScope.forYou(
                 val np = nowPlaying()
                 MixHero(feed, light, refreshing = refreshing, nowPlaying = np, onRefresh = onRefresh, modifier = Modifier.animateItem())
             }
+            underMix()
             item(key = "top-picks") {
                 Section(
                     title = if (feed.isPopular) "Top songs in ${regionName(feed.region)}" else "Top picks for you",
@@ -313,6 +327,7 @@ private fun LazyListScope.forYou(
         }
         else -> {
             item(key = "mix-loading") { HeroPlaceholder(Modifier.animateItem()) }
+            underMix()
             item(key = "picks-loading") { QuickPicksPlaceholder(Modifier.animateItem()) }
         }
     }
@@ -401,8 +416,9 @@ private fun HomeTopBar(haze: HazeState, statusTop: Dp, scrollY: () -> Float, onS
         ) {
             Image(painterResource(Res.drawable.splash_logo), contentDescription = null, modifier = Modifier.size(30.dp))
             Spacer(Modifier.width(Space.xs))
-            Text("Daydreamin", style = MaterialTheme.typography.titleMedium.copy(fontSize = 19.sp, letterSpacing = (-0.5).sp), color = TextPrimary)
-            Spacer(Modifier.weight(1f))
+            Text("Daydreamin", style = MaterialTheme.typography.titleMedium.copy(fontSize = 19.sp, letterSpacing = (-0.5).sp), color = TextPrimary, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).padding(end = Space.xs))
+            com.daydreamin.app.ui.components.TogetherButton()
+            Spacer(Modifier.width(10.dp))
             GlassIconButton(Icons.Rounded.Search, contentDescription = "Search", onClick = onSearch)
             Spacer(Modifier.width(10.dp))
             Avatar(onClick = onMenu)

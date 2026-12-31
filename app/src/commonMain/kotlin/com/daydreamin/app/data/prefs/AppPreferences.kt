@@ -28,6 +28,7 @@ import com.daydreamin.app.data.model.Song
 class AppPreferences(private val dataStore: DataStore<Preferences>, private val filesDir: java.io.File) {
 
     private object Keys {
+        val LAST_ROOM = stringPreferencesKey("last_room")
         val ACCENT_NAME = stringPreferencesKey("accent_name")
         val DARK_MODE = booleanPreferencesKey("dark_mode")
         val DYNAMIC_THEMING = booleanPreferencesKey("dynamic_theming")
@@ -66,6 +67,10 @@ class AppPreferences(private val dataStore: DataStore<Preferences>, private val 
         val AUTO_BACKUP_AT = androidx.datastore.preferences.core.longPreferencesKey("auto_backup_at")
         val DISMISSED_UPDATE_VERSION = intPreferencesKey("dismissed_update_version")
     }
+
+    /** The Listen together room this device was last in (see ListenTogether.last). */
+    val lastRoom: Flow<String> = dataStore.data.map { it[Keys.LAST_ROOM] ?: "" }
+    suspend fun setLastRoom(room: String) = edit { it[Keys.LAST_ROOM] = room }
 
     val accentName: Flow<String> = dataStore.data.map { it[Keys.ACCENT_NAME] ?: "Violet" }
     suspend fun setAccentName(name: String) = edit { it[Keys.ACCENT_NAME] = name }

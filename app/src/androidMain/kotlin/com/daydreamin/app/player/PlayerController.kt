@@ -141,7 +141,7 @@ actual object PlayerController {
     /** Safe to call from anywhere, any number of times — the Service calls this itself on
      *  creation (so playback ownership, including restoration, never depends on any UI ever
      *  having opened), and the UI calls it too when it does open; whichever runs first wins. */
-    actual val wantsToPlay: Boolean get() = controller?.playWhenReady == true || (pendingStartMediaId != null && !pendingStartIsRestore)
+    actual val wantsToPlay: Boolean get() = comingIn || controller?.playWhenReady == true || (pendingStartMediaId != null && !pendingStartIsRestore && !startPaused)
 
     actual fun ensureConnected() = ensureConnected(com.daydreamin.app.DaydreaminApp.instance)
 
@@ -164,6 +164,7 @@ actual object PlayerController {
         future.addListener({
             controller = future.get()
             attachListener()
+            applyRepeat()
             startTicker()
             connecting = false
             NetworkWatch.watchForChanges(app, "player") { onNetworkChanged() }
@@ -192,7 +193,7 @@ actual object PlayerController {
     private fun attachListener() {
         controller?.addListener(object : Player.Listener {
             override fun onIsPlayingChanged(isPlaying: Boolean) {
-                _meta.update { it.copy(isPlaying = isPlaying) }
+                if (!comingIn) _meta.update { it.copy(isPlaying = isPlaying) }
                 // The song is audibly playing again — its next URL failure gets a fresh in-place attempt.
                 if (isPlaying && controller?.currentMediaItem?.mediaId == recoveredPlayId) recoveredPlayId = null
                 if (isPlaying) networkRecoveries = 0
@@ -215,7 +216,7 @@ actual object PlayerController {
             }
 
             override fun onPlaybackStateChanged(playbackState: Int) {
-                _meta.update { it.copy(isBuffering = playbackState == Player.STATE_BUFFERING) }
+                if (!comingIn) _meta.update { it.copy(isBuffering = playbackState == Player.STATE_BUFFERING) }
                 _progress.update { it.copy(durationMs = controller?.duration?.coerceAtLeast(0) ?: 0L) }
                 if (playbackState == Player.STATE_READY && pendingStartMediaId != null && controller?.currentMediaItem?.mediaId == pendingStartMediaId) {
                     Log.d(TAG, "buffered/ready at +${SystemClock.elapsedRealtime() - pendingStartRequestedAtMs}ms")
@@ -235,7 +236,12 @@ actual object PlayerController {
                 // state to match. A transition from our own setMediaItem() swap (e.g. tapping an
                 // unrelated song) reports PLAYLIST_CHANGED instead, which playSong() already
                 // handles itself, so it's ignored here.
-                if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO || reason == Player.MEDIA_ITEM_TRANSITION_REASON_SEEK) {
+                // (A crossfade's hand-over to the other player can be reported as a repeat too: only the same song again is one.)
+                if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT && mediaItem?.mediaId == _meta.value.currentSong?.playId) {
+                    // Repeat one: the same song from the top. It counts as played again.
+                    _meta.value.currentSong?.let(::recordStart)
+                    _progress.update { it.copy(positionMs = 0L) }
+                } else if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO || reason == Player.MEDIA_ITEM_TRANSITION_REASON_SEEK) {
                     onGaplessAdvance(mediaItem)
                 } else if (
                     // A crossfade hands the session to the second player mid-fade (see Crossfader), which
@@ -279,9 +285,13 @@ actual object PlayerController {
         tickerJob?.cancel()
         tickerJob = scope.launch {
             var tick = 0
+            var astray: String? = null
             while (isActive) {
                 tick++
                 val c = controller
+                // Whatever went wrong, the screen never stays on another song than the one that's heard.
+                val heard = c?.currentMediaItem?.takeIf { pendingPlaylistSwaps == 0 && it.mediaId != _meta.value.currentSong?.playId && _meta.value.queue.any { q -> q.playId == it.mediaId } }
+                if (heard != null && astray == heard.mediaId) { Log.w(TAG, "the player is on '${heard.mediaId}' and the screen wasn't"); astray = null; onGaplessAdvance(heard) } else astray = heard?.mediaId
                 if (c != null && c.isPlaying) {
                     _progress.update { it.copy(positionMs = c.currentPosition.coerceAtLeast(0), durationMs = c.duration.coerceAtLeast(0)) }
                     // Position changes constantly but doesn't need disk-write-per-tick durability
@@ -359,6 +369,7 @@ actual object PlayerController {
                     isBuffering = true,
                 )
             }
+            applyRepeat()
             _progress.update { PlaybackProgress(positionMs = snapshot.positionMs, durationMs = 0L) }
 
             // Same window as playSong(): the resolve below can take seconds, during which a
@@ -466,12 +477,107 @@ actual object PlayerController {
     }
 
     /** Play [song] now. If [queueContext] is empty, "Up Next" is auto-filled from YouTube's related tracks — resolved on-device, in the same call that finds the stream. */
-    actual fun playSong(song: Song, queueContext: List<Song>, autoFillQueue: Boolean) {
-        // Same one-entry-per-song invariant as addToQueue — a playlist containing the same song
-        // twice would otherwise put a duplicate straight into the queue.
-        val queueContext = queueContext.distinctBy { it.playId }
+    actual fun playSong(song: Song, queueContext: List<Song>, autoFillQueue: Boolean, entry: Entry?) {
+        round.newList()
+        startSong(song, queueContext, autoFillQueue, entry)
+    }
+
+    /** How the song that's loading comes in, when it plays in step with another device. */
+    private var entry: Entry? = null
+    /** Paused while the song was still loading: it comes in paused. */
+    private var startPaused = false
+    /** A song you picked is on its way, and the one before it is still what's in the player. */
+    private val loadingAnother get() = pendingPlaylistSwaps > 0 && pendingStartMediaId != null && !pendingStartIsRestore
+    private val round = GoingRound()
+    private var gaveUp: String? = null
+    actual val gaveUpOn: String? get() = gaveUp
+
+    actual fun hold(entry: Entry): Boolean {
+        if (pendingPlaylistSwaps == 0 || pendingStartIsRestore || pendingStartMediaId != _meta.value.currentSong?.playId) return false
+        this.entry = entry
+        return true
+    }
+
+    /** On its way in, in step with another device: silent, but as good as playing. */
+    private var cueing: Job? = null
+    private val comingIn get() = cueing?.isActive == true
+
+    actual fun cue(entry: Entry) {
+        if (hold(entry)) return
+        val c = controller ?: return
+        if (c.mediaItemCount == 0 || c.playbackState == Player.STATE_IDLE) { togglePlayPause(); return } // (nothing loaded: fetched, and put right after)
+        if (entry.plays()) comeIn(c, entry, placed = false) else { cueing?.cancel(); c.pause(); seekTo(entry.atMs(0)) }
+    }
+
+    /**
+     * Gets ready a little ahead of the other device, and starts when that one gets there. However long
+     * the getting ready takes, the start is heard at the right moment. [placed]: it's getting ready already.
+     */
+    private fun comeIn(c: MediaController, entry: Entry, placed: Boolean) {
+        cueing?.cancel(); aligning?.cancel()
+        val id = _meta.value.currentSong?.playId
+        cueing = scope.launch {
+            _meta.update { it.copy(isPlaying = true, isBuffering = true) }
+            c.pause()
+            // From here on it's the player itself that's asked and told: by way of the controller each takes up to a tenth of a second, never the same.
+            fun player(): Player = PlaybackService.audible ?: c
+            suspend fun until(ms: Long, done: () -> Boolean) { val since = SystemClock.elapsedRealtime(); while (!done() && SystemClock.elapsedRealtime() - since < ms) delay(5) }
+            until(1_000) { player().let { !it.playWhenReady && it.currentMediaItem?.mediaId == id } }
+            if (placed) until(15_000) { c.playbackState != Player.STATE_BUFFERING }
+            val p = player()
+            var ready = placed
+            for (attempt in 1..4) {
+                if (!ready) {
+                    val to = entry.atMs(if (attempt == 1) NEAR_AHEAD_MS else NEAR_AHEAD_MS + 150)
+                    if (p.duration > 0 && to > p.duration - 500) break
+                    p.seekTo(to); _progress.update { it.copy(positionMs = to) }
+                }
+                ready = false
+                until(15_000) { p.playbackState != Player.STATE_BUFFERING }
+                if (p.playbackState != Player.STATE_READY || p.currentMediaItem?.mediaId != id) break
+                val early = entry.startsIn(p.currentPosition)
+                if (early in 0..3_000) { delay(early); break }
+                // (Too late for here: once more, a little further on, where it's loaded already.)
+            }
+            if (p.currentMediaItem?.mediaId == id) p.play()
+            c.play() // (which makes the controller know it at once)
+        }
+        cueing?.invokeOnCompletion { scope.launch { controller?.let { p -> if (!comingIn) _meta.update { it.copy(isPlaying = p.isPlaying, isBuffering = p.playbackState == Player.STATE_BUFFERING || loadingAnother) } } } }
+    }
+
+    /** [song]'s audio is found: it starts, from the top and at once, or as its [entry] says. */
+    private fun begin(item: MediaItem) {
+        val how = entry.also { entry = null }
+        // (Getting a song ready far into it takes about this long. If it's sooner, it waits.)
+        val at = how?.atMs?.invoke(FAR_AHEAD_MS) ?: 0L
+        val plays = how?.plays?.invoke() != false && !startPaused
+        val c = controller ?: return
+        cueing?.cancel()
+        c.setMediaItem(item, at)
+        if (at > 0) _progress.update { it.copy(positionMs = at) }
+        c.prepare()
+        when {
+            !plays -> { pendingStartMediaId = null; startPaused = false; c.pause() }
+            how != null -> comeIn(c, how, placed = true)
+            else -> c.play()
+        }
+    }
+
+    /** How far ahead of the other device to get ready: at a place that has to be fetched, and at one that's (nearly) loaded. */
+    private const val FAR_AHEAD_MS = 900L
+    private const val NEAR_AHEAD_MS = 250L
+
+    private fun startSong(song: Song, queueContext: List<Song>, autoFillQueue: Boolean, entry: Entry? = null, wasPlayed: Boolean = true) {
+        cueing?.cancel()
+        this.entry = entry
+        startPaused = false
+        if (gaveUp == song.playId) gaveUp = null
         val previous = _meta.value.currentSong
         if (previous != null && previous.playId != song.playId) backStack.addLast(previous)
+        // Same one-entry-per-song invariant as addToQueue — a playlist containing the same song
+        // twice would otherwise put a duplicate straight into the queue.
+        val queueContext = queueContext.distinctBy { it.playId }.filterNot { it.playId == song.playId }
+            .let { q -> if (wasPlayed && previous != null && previous.playId != song.playId) round.left(previous, q, _meta.value.repeatMode == RepeatMode.ALL) else q }
 
         // We're establishing a brand new "current" song via a full swap below — any items we'd
         // previously pre-buffered as "next" no longer apply.
@@ -503,10 +609,8 @@ actual object PlayerController {
             if (downloaded != null) {
                 consecutiveResolveFailures = 0
                 lastKnownGoodSong = song
-                controller?.setMediaItem(downloaded)
+                begin(downloaded)
                 releaseSwap()
-                controller?.prepare()
-                controller?.play()
                 Log.d(TAG, "playing downloaded '${song.title}'")
                 _meta.update { it.copy(streamQuality = "Downloaded") }
                 if (queueContext.isEmpty() && autoFillQueue) fillQueueAfterDownloaded(song)
@@ -523,7 +627,8 @@ actual object PlayerController {
                     releaseSwap()
                     Log.w(TAG, "offline: '${song.title}' isn't downloaded — playing the next downloaded song")
                     _meta.update { it.copy(error = "Couldn't play \"${song.title}\": failed to connect") }
-                    playSong(queueContext[next], queueContext.drop(next + 1), autoFillQueue = false)
+                    gaveUp = song.playId
+                    startSong(queueContext[next], queueContext.drop(next + 1), autoFillQueue = false, wasPlayed = false)
                     return@launch
                 }
             }
@@ -540,10 +645,8 @@ actual object PlayerController {
             consecutiveResolveFailures = 0
             lastKnownGoodSong = song
             app.appScope.launch { TasteProfile.rememberVideoId(song, resolved.videoId) }
-            controller?.setMediaItem(buildMediaItem(song, resolved))
+            begin(buildMediaItem(song, resolved))
             releaseSwap() // the old playlist is gone — prepareUpcoming() may work on the new one again
-            controller?.prepare()
-            controller?.play()
             Log.d(TAG, "prepare() called song='${song.title}' at +${SystemClock.elapsedRealtime() - pendingStartRequestedAtMs}ms")
 
             val qualityLabel = "${resolved.codec.uppercase().removePrefix("WEBMA_").removePrefix("M4A_")} · ${resolved.bitrateKbps} kbps"
@@ -619,7 +722,8 @@ actual object PlayerController {
                         releaseSwap()
                         Log.w(TAG, "offline: '${song.title}' isn't downloaded — moving on to the next downloaded song")
                         _meta.update { it.copy(error = "Couldn't play \"${song.title}\": failed to connect") }
-                        playSong(queue[next], queue.drop(next + 1), autoFillQueue = false)
+                        gaveUp = song.playId
+                        startSong(queue[next], queue.drop(next + 1), autoFillQueue = false, wasPlayed = false)
                         return@launch
                     }
                 }
@@ -731,7 +835,8 @@ actual object PlayerController {
             Log.w(TAG, "unplayable song='${song.title}' ($reason) — skipping to next in queue")
             _meta.update { it.copy(error = "Skipped \"${song.title}\" — couldn't play it") }
             val remaining = _meta.value.queue.drop(1)
-            playSong(nextInQueue, queueContext = remaining, autoFillQueue = remaining.isEmpty())
+            gaveUp = song.playId
+            startSong(nextInQueue, remaining, autoFillQueue = remaining.isEmpty(), wasPlayed = false)
         } else {
             Log.e(TAG, "giving up: song='${song.title}' ($reason), consecutiveFailures=$consecutiveResolveFailures, queueEmpty=${nextInQueue == null}")
             consecutiveResolveFailures = 0
@@ -841,7 +946,7 @@ actual object PlayerController {
         val desired = _meta.value.queue.take(PREPARE_AHEAD)
 
         var keep = 0
-        while (keep < preparedAheadPlayIds.size && keep < desired.size && preparedAheadPlayIds[keep] == desired[keep].playId) keep++
+        while (keep < preparedAheadPlayIds.size && keep < desired.size && preparedAheadPlayIds[keep] == desired[keep].playId && sameRecording(desired[keep])) keep++
         if (keep < preparedAheadPlayIds.size) {
             val from = c.currentMediaItemIndex + 1 + keep
             while (c.mediaItemCount > from) c.removeMediaItem(c.mediaItemCount - 1)
@@ -880,6 +985,12 @@ actual object PlayerController {
         }
     }
 
+    /** What's lined up for [song] is the recording it asks for (a room's host says which one it found). */
+    private fun sameRecording(song: Song): Boolean {
+        val lined = preparedResolved[song.playId]?.videoId ?: return true
+        return song.videoId == null || song.videoId == lined || YouTubeExtractorService.isDead(song.videoId)
+    }
+
     /** The player itself just advanced to the item [prepareUpcoming] pre-buffered — either the
      *  song ended naturally or we called seekToNextMediaItem() for a manual skip. Either way the
      *  audio transition already happened with no gap; this only syncs our own state to match. */
@@ -892,7 +1003,7 @@ actual object PlayerController {
             // lined up). Never leave one song playing under another's name: play the queue's next song.
             Log.w(TAG, "player advanced to '${mediaItem?.mediaId}', which isn't in the queue — playing the queue's next song instead")
             val next = queue.firstOrNull()
-            if (next != null) playSong(next, queueContext = queue.drop(1), autoFillQueue = queue.size <= 1) else controller?.pause()
+            if (next != null) startSong(next, queue.drop(1), autoFillQueue = queue.size <= 1) else controller?.pause()
             return
         }
         // Normally the head of the queue; if the player is further along, the songs it passed are dropped too.
@@ -902,7 +1013,8 @@ actual object PlayerController {
         Log.d(TAG, "gapless advance to '${newCurrent.title}' (pre-buffered, no resolve/buffer wait)")
         lastKnownGoodSong = newCurrent
 
-        val newQueue = queue.drop(landedAt + 1)
+        val rest = queue.drop(landedAt + 1)
+        val newQueue = if (previousSong != null && previousSong.playId != newCurrent.playId) round.left(previousSong, rest, _meta.value.repeatMode == RepeatMode.ALL) else rest
         val resolved = preparedResolved.remove(newCurrent.playId)
         preparedAtMs.remove(newCurrent.playId)
         if (previousSong != null && previousSong.playId != newCurrent.playId) backStack.addLast(previousSong)
@@ -954,7 +1066,12 @@ actual object PlayerController {
 
     actual fun togglePlayPause() {
         val c = controller ?: return
-        if (c.isPlaying) { c.pause(); return }
+        // While a song loads, what's in the player is the one before it: playing that would be wrong.
+        if (loadingAnother) { startPaused = !startPaused; _meta.update { it.copy(isBuffering = !startPaused) }; return }
+        if (comingIn) { cueing?.cancel(); c.pause(); return }
+        // (Waiting for the connection counts as playing: the button says pause.)
+        if (c.isPlaying || (c.playWhenReady && c.playbackState == Player.STATE_BUFFERING)) { c.pause(); return }
+        if (Followed.comeBack?.invoke() == true) return
         val song = _meta.value.currentSong
         // The song on screen may have nothing loaded behind it: a restore that ran while offline
         // (or while Android had cut the app's network), or a song that stopped on an error. play()
@@ -973,23 +1090,28 @@ actual object PlayerController {
 
     /** Used by [SleepTimer] — pauses only if something is actually playing. */
     actual fun togglePlayPauseIfPlaying() {
-        controller?.takeIf { it.isPlaying }?.pause()
+        if (loadingAnother) { if (!startPaused) togglePlayPause(); return }
+        if (comingIn) { togglePlayPause(); return }
+        controller?.takeIf { it.playWhenReady }?.pause()
     }
 
     actual fun seekTo(ms: Long) {
         aligning?.cancel()
+        // (Dragged while it was coming in: it plays from there.)
+        if (comingIn) { cueing?.cancel(); controller?.play() }
         controller?.seekTo(ms)
         _progress.update { it.copy(positionMs = ms) }
         persistSnapshotSoon()
     }
 
-    actual fun heardAtMs(): Long? = controller?.takeIf { it.currentMediaItem?.mediaId == _meta.value.currentSong?.playId }?.currentPosition
+    /** (Asked of the player itself: the controller works its answer out from the last time it was told, which is off by up to a tenth of a second after a start.) */
+    actual fun heardAtMs(): Long? = (PlaybackService.audible ?: controller)?.takeIf { it.currentMediaItem?.mediaId == _meta.value.currentSong?.playId }?.currentPosition
 
     private var aligning: Job? = null
     /** A touch faster or slower for a few seconds, at the same pitch: 4% isn't heard, and nothing is skipped. */
     actual fun alignBy(ms: Long): Long? {
         val c = controller ?: return null
-        if (kotlin.math.abs(ms) > 300 || !c.isPlaying) return null
+        if (kotlin.math.abs(ms) > 200 || !c.isPlaying) return null // (further, going there is quicker than easing into it)
         aligning?.cancel()
         val takes = kotlin.math.abs(ms) * 25
         aligning = scope.launch {
@@ -1022,16 +1144,24 @@ actual object PlayerController {
 
     actual fun next() {
         noteEarlySkip()
+        moveOn()
+    }
+
+    actual fun moveOn(entry: Entry?) {
         val c = controller
+        // The song ended by itself just now, and the player is in the next one already: another skip would go past it.
+        val there = (PlaybackService.audible ?: c)?.currentMediaItem?.mediaId
+        if (pendingPlaylistSwaps == 0 && there != null && there != _meta.value.currentSong?.playId && _meta.value.queue.firstOrNull()?.playId == there) return
         if (c != null && preparedAheadPlayIds.isNotEmpty() && c.mediaItemCount > c.currentMediaItemIndex + 1) {
             playRequest++ // anything still resolving for the song we're leaving must not land
             c.seekToNextMediaItem() // already buffered — instant, onMediaItemTransition syncs state
+            if (entry != null) scope.launch { cue(entry) } // (once that has been synced)
         } else {
-            scope.launch { advance(userInitiated = true) }
+            scope.launch { advance(userInitiated = true, entry) }
         }
     }
 
-    private fun advance(userInitiated: Boolean) {
+    private fun advance(userInitiated: Boolean, entry: Entry? = null) {
         val s = _meta.value
         when {
             s.repeatMode == RepeatMode.ONE && !userInitiated -> {
@@ -1041,10 +1171,10 @@ actual object PlayerController {
             s.queue.isNotEmpty() -> {
                 val nextSong = s.queue.first()
                 val remaining = s.queue.drop(1)
-                playSong(nextSong, queueContext = remaining, autoFillQueue = remaining.isEmpty())
+                startSong(nextSong, remaining, autoFillQueue = remaining.isEmpty(), entry = entry)
             }
             s.repeatMode == RepeatMode.ALL && s.currentSong != null -> {
-                playSong(s.currentSong, autoFillQueue = true)
+                startSong(s.currentSong, emptyList(), autoFillQueue = true)
             }
             else -> controller?.pause()
         }
@@ -1059,8 +1189,8 @@ actual object PlayerController {
         val prevSong = backStack.removeLastOrNull() ?: return
         val current = _meta.value.currentSong
         val requeue = if (current != null) listOf(current) + _meta.value.queue else _meta.value.queue
-        // playSong() pushes `current` back onto backStack; pop it again so previous() doesn't grow the stack.
-        playSong(prevSong, queueContext = requeue, autoFillQueue = false)
+        // startSong() pushes `current` back onto backStack; pop it again so previous() doesn't grow the stack.
+        startSong(prevSong, requeue, autoFillQueue = false)
         backStack.removeLastOrNull()
     }
 
@@ -1071,15 +1201,35 @@ actual object PlayerController {
     }
 
     actual fun cycleRepeat() {
-        _meta.update {
-            val next = when (it.repeatMode) {
+        setRepeat(
+            when (_meta.value.repeatMode) {
                 RepeatMode.OFF -> RepeatMode.ALL
                 RepeatMode.ALL -> RepeatMode.ONE
                 RepeatMode.ONE -> RepeatMode.OFF
+            },
+        )
+    }
+
+    actual fun setRepeat(mode: RepeatMode) {
+        scope.launch { // (the player may only be touched from the main thread)
+            val was = _meta.value.repeatMode
+            if (was == mode) return@launch
+            _meta.update { m ->
+                val queue = if ((was == RepeatMode.ALL) != (mode == RepeatMode.ALL)) round.turned(mode == RepeatMode.ALL, m.currentSong, m.queue) else m.queue
+                m.copy(repeatMode = mode, queue = queue)
             }
-            it.copy(repeatMode = next)
+            applyRepeat()
+            prepareUpcoming()
+            persistSnapshotSoon()
         }
-        persistSnapshotSoon()
+    }
+
+    /**
+     * Repeat one is the player's to do: the songs after this one are already lined up in it, and it
+     * moves on to them by itself unless it's told to play this one again.
+     */
+    private fun applyRepeat() {
+        controller?.repeatMode = if (_meta.value.repeatMode == RepeatMode.ONE) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
     }
 
     /** Moves the queue item at [from] to [to] (e.g. a drag-reorder in the Queue screen) and
@@ -1130,7 +1280,7 @@ actual object PlayerController {
         if (index !in q.indices) return
         val target = q[index]
         val remaining = q.toMutableList().apply { removeAt(index) }
-        playSong(target, queueContext = remaining, autoFillQueue = remaining.isEmpty())
+        startSong(target, remaining, autoFillQueue = remaining.isEmpty())
     }
 
     actual fun consumeError() {

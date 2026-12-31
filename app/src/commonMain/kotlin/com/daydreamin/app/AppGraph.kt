@@ -1,5 +1,6 @@
 package com.daydreamin.app
 
+import kotlinx.coroutines.launch
 import com.daydreamin.app.data.prefs.AppPreferences
 import com.daydreamin.app.data.recommend.HomeFeedRepository
 import com.daydreamin.app.data.repository.MusicRepository
@@ -45,6 +46,7 @@ object AppGraph {
         com.daydreamin.app.data.scrobble.Scrobbler.start(appScope)
         com.daydreamin.app.data.recommend.NewReleases.init()
         com.daydreamin.app.data.devices.MyDevices.start(filesDir)
+        appScope.launch { com.daydreamin.app.data.together.ListenTogether.tidyUp() }
         com.daydreamin.app.player.WeakConnection.follow(appScope)
         com.daydreamin.app.data.download.DownloadCheck.start(appScope)
     }

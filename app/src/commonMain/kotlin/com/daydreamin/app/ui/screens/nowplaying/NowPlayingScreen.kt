@@ -508,8 +508,9 @@ private fun TopBar(onClose: () -> Unit, modifier: Modifier = Modifier) {
     var namingFor by remember { mutableStateOf<Song?>(null) }
     namingFor?.let { song -> com.daydreamin.app.ui.components.NewPlaylistDialog(song, onDismiss = { namingFor = null }, onCreated = { namingFor = null }) }
     Box(modifier = modifier.fillMaxWidth().height(56.dp).padding(horizontal = 16.dp)) {
-        // The grabber says "this is a sheet — pull it down".
-        Box(
+        val room by com.daydreamin.app.data.together.ListenTogether.room.collectAsState()
+        // The grabber says "this is a sheet — pull it down". (In a room, who you're with takes its place.)
+        if (room == null) Box(
             Modifier
                 .align(Alignment.TopCenter)
                 .padding(top = 6.dp)
@@ -520,9 +521,10 @@ private fun TopBar(onClose: () -> Unit, modifier: Modifier = Modifier) {
         RoundGlassButton(Icons.Rounded.ExpandMore, "Close", onClose, Modifier.align(Alignment.CenterStart))
         // Playing from a vibe: which one, a tap away.
         val vibes by com.daydreamin.app.data.recommend.Vibes.state.collectAsState()
-        vibes.playing?.let { vibe ->
+        room?.let { com.daydreamin.app.ui.components.RoomPill(it, Modifier.align(Alignment.Center).padding(horizontal = 50.dp)) }
+        if (room == null) vibes.playing?.let { vibe ->
             Row(
-                Modifier.align(Alignment.Center).padding(top = 8.dp, start = 56.dp, end = 56.dp).pressable(onClick = { com.daydreamin.app.ui.screens.vibe.Vibe.open(vibe) }).padding(horizontal = 10.dp, vertical = 8.dp),
+                Modifier.align(Alignment.Center).padding(top = 8.dp, start = 104.dp, end = 104.dp).pressable(onClick = { com.daydreamin.app.ui.screens.vibe.Vibe.open(vibe) }).padding(horizontal = 10.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Icon(Icons.Rounded.AutoAwesome, contentDescription = "Playing from your vibe", tint = Color.White.copy(alpha = 0.75f), modifier = Modifier.size(14.dp))
@@ -530,6 +532,7 @@ private fun TopBar(onClose: () -> Unit, modifier: Modifier = Modifier) {
                 Text(vibe.title, style = MaterialTheme.typography.labelLarge, color = Color.White.copy(alpha = 0.85f), maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
+        if (room == null) com.daydreamin.app.ui.components.TogetherButton(Modifier.align(Alignment.CenterEnd).padding(end = 50.dp))
         Box(Modifier.align(Alignment.CenterEnd)) {
             RoundGlassButton(Icons.Rounded.MoreHoriz, "More", { menuOpen = true })
             if (menuOpen) MoreMenu(onDismiss = { menuOpen = false }, onNewPlaylist = { song -> menuOpen = false; namingFor = song })

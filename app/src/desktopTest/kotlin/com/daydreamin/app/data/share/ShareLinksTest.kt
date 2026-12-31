@@ -27,6 +27,13 @@ class ShareLinksTest {
         assertFalse("github.com" in message)
     }
 
+    @Test fun `an invitation opens the room, from either address`() {
+        assertEquals("https://theankitverse.github.io/s/?r=K7M2QX", ShareLinks.forRoom("K7M2QX"))
+        assertEquals(SharedLink.Room("K7M2QX"), ShareLinks.parse("Listen with me ${ShareLinks.forRoom("K7M2QX")}\n\nor type K7M2QX"))
+        assertEquals(SharedLink.Room("K7M2QX"), ShareLinks.parse("daydreamin://song?r=K7M2QX"))
+        assertEquals(SharedLink.App, ShareLinks.parse("https://theankitverse.github.io/s/?r=K7"))
+    }
+
     @Test fun `a song with no video travels as a search`() {
         val link = ShareLinks.forSong(Song(id = "123", title = "Tum Hi Ho", artist = "Arijit Singh"))
         assertEquals(SharedLink.Search("Arijit Singh Tum Hi Ho"), ShareLinks.parse(link))

@@ -110,6 +110,8 @@ fun HomePage() {
     val releases by com.daydreamin.app.data.recommend.NewReleases.releases.collectAsState()
     val shared = com.daydreamin.app.desktop.components.LocalShared.current
     val nav = LocalNavigator.current
+    val room = com.daydreamin.app.data.together.ListenTogether.room.collectAsState()
+    val inRoom by remember { derivedStateOf { room.value != null } }
     val lead = feed?.let { it.mix.ifEmpty { it.topPicks } }?.firstOrNull()
     val light = rememberArtworkLight(lead?.let { it.cover.ifBlank { it.artworkUrl } }, DefaultPageLight)
     val update by com.daydreamin.app.data.update.UpdateChecker.state.collectAsState()
@@ -124,6 +126,7 @@ fun HomePage() {
             if (com.daydreamin.app.ui.screens.recap.RecapLauncher.inSeason) item(key = "recap") {
                 com.daydreamin.app.ui.screens.recap.RecapBanner(Modifier.padding(horizontal = DSpace.pagePad))
             }
+            if (inRoom) item(key = "room") { com.daydreamin.app.ui.components.TogetherCard(Modifier.padding(horizontal = DSpace.pagePad)) }
             item(key = "greeting") {
                 Column(Modifier.padding(horizontal = DSpace.pagePad)) {
                     Text(greeting(), style = DType.pageTitle)
@@ -149,7 +152,14 @@ fun HomePage() {
                     }
                 }
             }
-            item(key = "vibe") { com.daydreamin.app.ui.screens.vibe.VibeCard(Modifier.padding(horizontal = DSpace.pagePad)) }
+            item(key = "vibe") {
+                // (A card this short stretched over a wide page is mostly empty: the two share the row.)
+                if (inRoom) com.daydreamin.app.ui.screens.vibe.VibeCard(Modifier.padding(horizontal = DSpace.pagePad))
+                else Column(Modifier.padding(horizontal = DSpace.pagePad), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    com.daydreamin.app.ui.screens.vibe.VibeCard()
+                    com.daydreamin.app.ui.components.TogetherCard()
+                }
+            }
             if (vibes.recent.isNotEmpty()) item(key = "vibes") {
                 Shelf("Your vibes", vibes.recent, onShowAll = null) { v, m ->
                     CardTile(

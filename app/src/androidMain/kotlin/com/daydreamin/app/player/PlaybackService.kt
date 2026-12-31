@@ -25,6 +25,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 
 private const val TAG = "PlaybackService"
@@ -132,6 +133,9 @@ class PlaybackService : MediaLibraryService() {
             .build()
             .also { p ->
                 p.setAudioSessionId(audioSessionId)
+                // Streaming with the screen off: without this the phone may let its Wi-Fi and processor doze
+                // between songs, and the next one never comes.
+                p.setWakeMode(C.WAKE_MODE_NETWORK)
                 // No silence skipping: its defaults cut 80% out of anything quieter than -30 dBFS for
                 // 100ms — quiet intros, rests, the breath before a chorus — which played as small jumps.
                 p.addAnalyticsListener(object : AnalyticsListener {
@@ -179,6 +183,7 @@ class PlaybackService : MediaLibraryService() {
         this.library = library
         val session = MediaLibrarySession.Builder(this, QueueAwarePlayer(player, library), library).setSessionActivity(openPlayer).build()
         mediaSession = session
+        audible = player
 
         crossfader = Crossfader(
             first = player,
@@ -196,6 +201,7 @@ class PlaybackService : MediaLibraryService() {
                 incoming.setHandleAudioBecomingNoisy(true)
                 session.player = QueueAwarePlayer(incoming, library)
                 this.player = incoming
+                audible = incoming
                 this.spare = outgoing
             },
         ).also { it.start() }
@@ -226,9 +232,8 @@ class PlaybackService : MediaLibraryService() {
         }
 
         serviceScope.launch {
-            DaydreaminApp.instance.prefs.crossfadeSeconds.collect { seconds ->
-                crossfadeMs = seconds.coerceIn(0, 12) * 1000L
-            }
+            // (Playing in step with another device, both cross over as that one does.)
+            DaydreaminApp.instance.prefs.crossfadeSeconds.combine(Followed.fadeMs) { own, theirs -> theirs ?: (own.coerceIn(0, 12) * 1000L) }.collect { crossfadeMs = it }
         }
 
     }
@@ -265,12 +270,15 @@ class PlaybackService : MediaLibraryService() {
      */
     override fun onTaskRemoved(rootIntent: Intent?) {
         crossfader?.cancel()
+        // (A guest swiping the app away would otherwise stay in the room, and a host would leave friends waiting.)
+        DaydreaminApp.instance.appScope.launch { com.daydreamin.app.data.together.ListenTogether.leave() }
         pauseAllPlayersAndStopSelf()
         PlayerController.disconnect()
     }
 
     override fun onDestroy() {
         serviceScope.cancel()
+        audible = null
         crossfader?.release()
         spare?.release()
         loudnessEnhancer?.release()
@@ -282,5 +290,11 @@ class PlaybackService : MediaLibraryService() {
         }
         AudioDiskCache.release()
         super.onDestroy()
+    }
+
+    companion object {
+        /** The player that's heard (each crossfade hands over to the other one). For asking where exactly it is; on the main thread. */
+        @Volatile var audible: Player? = null
+            private set
     }
 }

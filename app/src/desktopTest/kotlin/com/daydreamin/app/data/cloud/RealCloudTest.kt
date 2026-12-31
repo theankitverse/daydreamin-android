@@ -88,12 +88,12 @@ class RealCloudTest {
                     check("a friend sees the room by its code") { (friend.get(at) as JsonObject)["host"]!!.jsonPrimitive.content == a.uid }
                     check("a friend joins, and the host sees them") {
                         friend.put("$at/members/${b.uid}", buildJsonObject { put("name", "Friend"); putJsonObject("at") { put(".sv", "timestamp") } })
-                        withTimeout(10_000) { ListenTogether.room.first { it != null && "Friend" in it.people } }; true
+                        withTimeout(10_000) { ListenTogether.room.first { it != null && it.people.any { p -> p.name == "Friend" } } }; true
                     }
                     check("the host's player state arrives live") { withTimeout(10_000) { friend.watch(at).first { (it as? JsonObject)?.get("now") != null } }; true }
                     check("a friend's song reaches the host's queue") {
                         friend.post("$at/adds", add)
-                        withTimeout(10_000) { com.daydreamin.app.player.PlayerController.meta.first { m -> m.queue.any { it.playId == song.playId } } }
+                        withTimeout(10_000) { com.daydreamin.app.player.PlayerController.meta.first { m -> (m.queue + listOfNotNull(m.currentSong)).any { it.playId == song.playId } } }
                         withTimeout(10_000) { while ((friend.get(at) as JsonObject)["adds"] != null) delay(300) }; true
                     }
                     check("a friend can't add a song in the host's name") { refused { friend.post("$at/adds", JsonObject(add + ("by" to JsonPrimitive(a.uid)))) } }
@@ -101,7 +101,7 @@ class RealCloudTest {
                     check("a friend can't take the room over") { refused { friend.put("$at/host", JsonPrimitive(b.uid)) } }
                     check("a friend can't close the room") { refused { friend.delete(at) } }
                     check("nobody can list the rooms") { refused { friend.get("rooms") } }
-                    check("a friend leaves") { friend.delete("$at/members/${b.uid}"); withTimeout(10_000) { ListenTogether.room.first { it != null && "Friend" !in it.people } }; true }
+                    check("a friend leaves") { friend.delete("$at/members/${b.uid}"); withTimeout(10_000) { ListenTogether.room.first { it != null && it.people.none { p -> p.name == "Friend" } } }; true }
                     check("the room is gone when the host leaves") { ListenTogether.leave(); friend.get(at) is JsonNull }
                 }
 

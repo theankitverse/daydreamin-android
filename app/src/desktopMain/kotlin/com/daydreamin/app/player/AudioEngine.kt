@@ -168,6 +168,33 @@ class AudioEngine(private val listener: EngineListener) {
     @Volatile private var shiftFrames = 0L
     private var holdFrames = 0L
     private var fadeInNext = false
+    /** Playing in step with another device: in how many ms a place in the song is to be heard. Asked once enough is decoded to go on from. */
+    @Volatile private var cue: ((Long) -> Long)? = null
+    private var cuedAt = 0L
+
+    /** [current] comes in at the very moment [startsIn] says, from wherever that is by then. */
+    @Synchronized fun cue(startsIn: (Long) -> Long) {
+        if (current == null) return
+        outgoing?.close(); outgoing = null
+        flushOutput()
+        cue = startsIn; cuedAt = System.nanoTime()
+        playing = true
+        line?.start()
+    }
+
+    /** Lets a cued [deck] in: true once it goes on as usual. What it's late by is skipped, what it's early by waited out. */
+    private fun comeIn(deck: Deck, startsIn: (Long) -> Long): Boolean {
+        val waited = (System.nanoTime() - cuedAt) / 1_000_000
+        if (deck.ended && deck.bufferedSamples == 0) { cue = null; return true }
+        if (!deck.ended && deck.bufferedSamples < SAMPLE_RATE * CHANNELS / 4) { setBuffering(true); Thread.sleep(5); return false }
+        val early = startsIn(deck.decodedPositionMs)
+        if (early < 0 && !deck.skip(-early * SAMPLE_RATE / 1000) && !deck.ended && waited < 5_000) { setBuffering(true); Thread.sleep(5); return false }
+        cue = null
+        setBuffering(false)
+        fadeInNext = true
+        if (early > 0) holdFrames = early.coerceAtMost(3_000) * SAMPLE_RATE / 1000
+        return early <= 0
+    }
 
     /**
      * Moves the playing song [ms] ahead or back on the spot, for playing in step with another device.
@@ -175,7 +202,7 @@ class AudioEngine(private val listener: EngineListener) {
      */
     @Synchronized fun shift(ms: Long): Boolean {
         val deck = current ?: return false
-        if (!playing || buffering || outgoing != null || abs(ms) > 5_000) return false
+        if (!playing || buffering || cue != null || outgoing != null || abs(ms) > 5_000) return false
         val frames = ms * SAMPLE_RATE / 1000
         if (frames > 0 && deck.bufferedSamples < (frames + SAMPLE_RATE) * CHANNELS) return false
         shiftFrames = frames
@@ -190,12 +217,14 @@ class AudioEngine(private val listener: EngineListener) {
 
     private val thread = Thread({ loop() }, "audio-mixer").apply { isDaemon = true; priority = Thread.MAX_PRIORITY; start() }
 
-    /** Plays [deck] now, dropping whatever was playing. */
-    @Synchronized fun play(deck: Deck) {
+    /** Plays [deck] now, dropping whatever was playing. With [hold], it's put on but waits for [resume]. */
+    @Synchronized fun play(deck: Deck, hold: Boolean = false, startsIn: ((Long) -> Long)? = null) {
         closeAllExcept(next)
         if (next === deck) next = null
         current = deck
         flushOutput()
+        if (hold) { playing = false; return }
+        if (startsIn != null) { cue = startsIn; cuedAt = System.nanoTime() }
         playing = true
         // Pause stops the output; it has to be running again before the new song's sound goes in. A
         // stopped output takes its 200 ms and then swallows the rest at once — after a pause, pressing
@@ -234,7 +263,7 @@ class AudioEngine(private val listener: EngineListener) {
     }
 
     @Synchronized fun pause() {
-        playing = false
+        playing = false; cue = null
         line?.stop()
         repace()
     }
@@ -270,7 +299,7 @@ class AudioEngine(private val listener: EngineListener) {
     }
 
     private fun flushOutput() {
-        shiftFrames = 0; holdFrames = 0
+        shiftFrames = 0; holdFrames = 0; cue = null
         line?.flush()
         repace()
     }
@@ -318,6 +347,7 @@ class AudioEngine(private val listener: EngineListener) {
         if (!playing || deck == null) { Thread.sleep(10); return }
         val out = line ?: openLine().also { line = it; repace() } ?: run { Thread.sleep(500); return }
 
+        cue?.let { if (!comeIn(deck, it)) return }
         if (holdFrames > 0) {
             val quiet = minOf(holdFrames, STEP_FRAMES.toLong()).toInt()
             holdFrames -= quiet

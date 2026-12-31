@@ -69,7 +69,7 @@ class CloudLiveTest {
             repeat(45) {
                 delay(1_000)
                 val m = PlayerController.meta.value; val r = ListenTogether.room.value
-                val apart = ListenTogether.apartMs()
+                val apart = ListenTogether.behindMs
                 println("${it}s ${m.currentSong?.title} playing=${m.isPlaying} loading=${m.isBuffering} apart=${apart}ms following=${r?.following} people=${r?.people} next=${m.queue.map { s -> s.title }}")
                 if (it == 25) ListenTogether.suggest(Song(id = "fJ9rUzIMcZQ", title = "Bohemian Rhapsody", artist = "Queen", videoId = "fJ9rUzIMcZQ", duration = 354))
             }

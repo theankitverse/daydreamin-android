@@ -24,6 +24,7 @@ import androidx.compose.material.icons.automirrored.rounded.VolumeDown
 import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.Devices
+import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.Lyrics
@@ -206,6 +207,8 @@ private fun RightControls(compact: Boolean) {
         DIconButton(Icons.Rounded.ViewSidebar, "Now playing view", { DesktopUi.toggle(PanelTab.NOW_PLAYING) }, iconSize = 18.dp, active = DesktopUi.showing(PanelTab.NOW_PLAYING), activeColor = accent)
         DIconButton(Icons.Rounded.Lyrics, if (DesktopUi.expanded && DesktopUi.fullView == FullView.LYRICS) "Close lyrics" else "Lyrics", { DesktopUi.toggleLyrics() }, iconSize = 18.dp, enabled = hasSong, active = DesktopUi.expanded && DesktopUi.fullView == FullView.LYRICS, activeColor = accent, shortcut = "${cmd}L")
         DIconButton(Icons.AutoMirrored.Rounded.QueueMusic, "Queue", { DesktopUi.toggle(PanelTab.QUEUE) }, iconSize = 19.dp, active = DesktopUi.showing(PanelTab.QUEUE), activeColor = accent)
+        val room by com.daydreamin.app.data.together.ListenTogether.room.collectAsState()
+        DIconButton(Icons.Rounded.Groups, com.daydreamin.app.ui.components.togetherLabel(), { com.daydreamin.app.ui.components.TogetherFlow.show() }, iconSize = 19.dp, active = room != null, activeColor = accent)
         val devices by com.daydreamin.app.data.devices.MyDevices.state.collectAsState()
         DIconButton(Icons.Rounded.Devices, com.daydreamin.app.ui.components.devicesLabel(), { com.daydreamin.app.ui.components.DevicesFlow.show() }, iconSize = 18.dp, active = devices.linked, activeColor = accent)
         if (!compact) DIconButton(Icons.Rounded.PictureInPictureAlt, "Mini player", { DesktopUi.miniPlayer = true }, iconSize = 18.dp, enabled = hasSong)

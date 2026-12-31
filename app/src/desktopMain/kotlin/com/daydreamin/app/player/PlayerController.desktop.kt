@@ -14,6 +14,7 @@ import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -61,6 +62,7 @@ actual object PlayerController {
     /** The song lined up after this one, and what it took to load it. */
     private var preparedFor: String? = null
     private var preparedQuality: String? = null
+    private var preparedVideo: String? = null
     private var prepareRequest = 0
     /** Restored or stopped: where to start when play is pressed (there's no deck yet). */
     private var pendingStartMs: Long? = null
@@ -104,7 +106,8 @@ actual object PlayerController {
             if (started) return@launch
             started = true
             val prefs = AppGraph.prefs
-            launch { prefs.crossfadeSeconds.collect { engine.crossfadeMs = it * 1000L } }
+            // (Playing in step with another device, both cross over as that one does.)
+            launch { prefs.crossfadeSeconds.combine(Followed.fadeMs) { own, theirs -> theirs ?: (own * 1000L) }.collect { engine.crossfadeMs = it } }
             launch { prefs.equalizerPreset.collect { engine.eqPreset = EqPreset.fromLabel(it) } }
             launch { prefs.audioNormalization.collect { engine.boost = it } }
             engine.volume = if (silent) 0f else _volume.value * _volume.value
@@ -129,13 +132,25 @@ actual object PlayerController {
 
     // ---- choosing what plays
 
-    actual fun playSong(song: Song, queueContext: List<Song>, autoFillQueue: Boolean) {
-        scope.launch { troubleInARow = 0; startSong(song, queueContext.distinctBy { it.playId }.filterNot { it.playId == song.playId }, autoFillQueue, startMs = 0L) }
+    actual fun playSong(song: Song, queueContext: List<Song>, autoFillQueue: Boolean, entry: Entry?) {
+        scope.launch { troubleInARow = 0; round.newList(); startSong(song, queueContext.distinctBy { it.playId }.filterNot { it.playId == song.playId }, autoFillQueue, startMs = 0L, entry = entry) }
     }
 
-    private suspend fun startSong(song: Song, queue: List<Song>, autoFillQueue: Boolean, startMs: Long, recordPlay: Boolean = true) {
+    /** How the song that's loading comes in, when it plays in step with another device. */
+    @Volatile private var entry: Entry? = null
+    @Volatile private var loading = false
+    private val round = GoingRound()
+    @Volatile private var gaveUp: String? = null
+    actual val gaveUpOn: String? get() = gaveUp
+
+    actual fun hold(entry: Entry): Boolean { if (!loading) return false; this.entry = entry; return true }
+
+    private suspend fun startSong(song: Song, upNext: List<Song>, autoFillQueue: Boolean, startMs: Long, recordPlay: Boolean = true, entry: Entry? = null, wasPlayed: Boolean = true) {
+        this.entry = entry; loading = true; recovering = false
+        if (gaveUp == song.playId) gaveUp = null
         val previous = _meta.value.currentSong
         if (previous != null && previous.playId != song.playId) backStack.addLast(previous)
+        val queue = if (wasPlayed && previous != null && previous.playId != song.playId) round.left(previous, upNext, _meta.value.repeatMode == RepeatMode.ALL) else upNext
         val request = ++playRequest
         queueTouched = false
         earlyEnds.clear()
@@ -148,12 +163,16 @@ actual object PlayerController {
         if (recordPlay) recordStart(song)
         persistSoon()
 
-        val loaded = load(song, startMs, request) ?: return
+        val loaded = load(song, startMs, request) ?: run { if (request == playRequest) loading = false; return }
         if (request != playRequest) { loaded.deck.close(); return }
-        engine.play(loaded.deck)
+        // (In step with another device, but that one isn't playing yet: ready, and waiting for it.)
+        val how = this.entry.also { this.entry = null }
+        val plays = how?.plays?.invoke() != false
+        loading = false
         // Loaded: from here the engine itself reports any wait for audio (a slow connection).
-        _meta.update { it.copy(streamQuality = loaded.quality, isPlaying = true, isBuffering = false) }
-        _progress.update { it.copy(durationMs = loaded.deck.durationMs) }
+        _meta.update { it.copy(streamQuality = loaded.quality, isPlaying = plays, isBuffering = false) }
+        engine.play(loaded.deck, hold = !plays, startsIn = how?.startsIn)
+        _progress.update { it.copy(positionMs = loaded.deck.startMs, durationMs = loaded.deck.durationMs) }
         // The seek bar moved while it loaded: go there now.
         pendingStartMs?.let { pendingStartMs = null; seekTo(it) }
 
@@ -195,7 +214,7 @@ actual object PlayerController {
         while (true) {
             if (request != playRequest) return null
             try {
-                return openDeck(song, startMs)
+                return openDeck(song) { entry?.atMs?.invoke(0) ?: startMs }
             } catch (e: Throwable) {
                 if (request != playRequest) return null
                 // Connected, and still failing the same way: it is this song. (This used to wait for a
@@ -217,19 +236,19 @@ actual object PlayerController {
         }
     }
 
-    private suspend fun openDeck(song: Song, startMs: Long): Loaded {
+    private suspend fun openDeck(song: Song, startAt: () -> Long): Loaded {
         val file = Downloads.fileFor(song.playId)
         if (file != null) {
             val source = FileByteSource(file)
             val header = withContext(Dispatchers.IO) { readWebmHeader(source) }
-            return Loaded(newDeck(song, source, header, startMs), null, "Downloaded")
+            return Loaded(newDeck(song, source, header, startAt()), null, "Downloaded")
         }
         val resolved = AppGraph.repository.resolveStream(song).getOrThrow()
         AppGraph.appScope.launch { TasteProfile.rememberVideoId(song, resolved.videoId) }
         val source = HttpByteSource(resolved.streamUrl)
         val header = withContext(Dispatchers.IO) { readWebmHeader(source) }
         val codec = resolved.codec.uppercase().removePrefix("WEBMA_").removePrefix("M4A_").replace("WEBM ", "")
-        return Loaded(newDeck(song, source, header, startMs), resolved, "$codec · ${resolved.bitrateKbps} kbps")
+        return Loaded(newDeck(song, source, header, startAt()), resolved, "$codec · ${resolved.bitrateKbps} kbps")
     }
 
     private fun newDeck(song: Song, source: ByteSource, header: WebmHeader, startMs: Long): Deck {
@@ -253,11 +272,12 @@ actual object PlayerController {
     private fun failed(song: Song, e: Throwable) {
         Log.w(TAG, "can't play '${song.title}': ${e.message}")
         _meta.update { it.copy(error = "Couldn't play \"${song.title}\" right now", isBuffering = false) }
+        gaveUp = song.playId
         if (++troubleInARow >= 3) { halt("3 songs in a row wouldn't play"); return }
         if (_meta.value.queue.isEmpty()) { _meta.update { it.copy(isPlaying = false) }; return }
         // On to the next one — unless you paused, or picked something else, in the meantime.
         val request = playRequest
-        scope.launch { delay(1_500); if (request == playRequest && _meta.value.isPlaying) advance(userInitiated = false) }
+        scope.launch { delay(1_500); if (request == playRequest && _meta.value.isPlaying) advance(userInitiated = false, wasPlayed = false) }
     }
 
     /** Too many songs in a row wouldn't play: stop, and say so, rather than skipping on and on. */
@@ -275,15 +295,16 @@ actual object PlayerController {
     /** Lines up the next song in the queue (audio and all) so it follows with no gap. */
     private fun prepareNext() {
         val want = if (_meta.value.repeatMode == RepeatMode.ONE) null else _meta.value.queue.firstOrNull()
-        if (want?.playId == preparedFor) return
+        // (By recording too: a room's host says which one it found.)
+        if (want?.playId == preparedFor && (want?.videoId == null || preparedVideo == null || want.videoId == preparedVideo)) return
         dropPrepared()
         if (want == null) return
         val request = ++prepareRequest
-        preparedFor = want.playId
+        preparedFor = want.playId; preparedVideo = want.videoId
         scope.launch {
-            val loaded = runCatching { openDeck(want, 0L) }.getOrNull()
+            val loaded = runCatching { openDeck(want) { 0L } }.getOrNull()
             if (loaded == null || request != prepareRequest || preparedFor != want.playId) { loaded?.deck?.close(); return@launch }
-            preparedQuality = loaded.quality
+            preparedQuality = loaded.quality; preparedVideo = loaded.resolved?.videoId
             engine.setNext(loaded.deck)
             Log.d(TAG, "prepared ahead song='${want.title}'")
         }
@@ -334,7 +355,8 @@ actual object PlayerController {
         playRequest++
         val queue = _meta.value.queue
         val at = queue.indexOfFirst { it.playId == newSong.playId }
-        val remaining = if (at >= 0) queue.drop(at + 1) else queue
+        val rest = if (at >= 0) queue.drop(at + 1) else queue
+        val remaining = if (previous != null && previous.playId != newSong.playId) round.left(previous, rest, _meta.value.repeatMode == RepeatMode.ALL) else rest
         _meta.update { it.copy(currentSong = newSong, queue = remaining, isBuffering = false, isPlaying = true, error = null, streamQuality = preparedQuality) }
         _progress.value = PlaybackProgress(0L, to.durationMs)
         preparedFor = null
@@ -361,13 +383,20 @@ actual object PlayerController {
         if (error is StreamExpiredException) YouTubeExtractorService.invalidateAllStreams()
         val request = ++playRequest
         dropPrepared()
+        recovering = true
+        _progress.update { it.copy(positionMs = position) }
         _meta.update { it.copy(isBuffering = true) }
-        val loaded = load(song, position, request) ?: return
-        if (request != playRequest) { loaded.deck.close(); return }
+        val loaded = load(song, position, request)
+        if (request != playRequest) { loaded?.deck?.close(); return }
+        recovering = false
+        if (loaded == null) return
         engine.play(loaded.deck)
         _meta.update { it.copy(error = null, streamQuality = loaded.quality, isPlaying = true, isBuffering = false) }
         prepareNext()
     }
+
+    /** Fetching the playing song again after its audio stopped coming. */
+    private var recovering = false
 
     // ---- transport
 
@@ -379,33 +408,36 @@ actual object PlayerController {
         playSong(songs[start], rest, autoFillQueue = rest.isEmpty())
     }
 
-    actual fun togglePlayPause() {
-        scope.launch {
-            when {
-                engine.current == null && _meta.value.isPlaying -> {
-                    // Still loading (or about to move on from a song that wouldn't play): pause stops that,
-                    // instead of starting the song loading all over again.
-                    playRequest++
-                    dropPrepared()
-                    pendingStartMs = _progress.value.positionMs
-                    _meta.update { it.copy(isPlaying = false, isBuffering = false) }
-                    persistNow()
-                }
-                engine.current == null -> {
-                    // Restored from last time (or stopped): load it and start from where it was.
-                    troubleInARow = 0
-                    val song = _meta.value.currentSong ?: return@launch
-                    val at = pendingStartMs ?: _progress.value.positionMs
-                    startSong(song, _meta.value.queue, autoFillQueue = _meta.value.queue.isEmpty(), startMs = at, recordPlay = false)
-                }
-                engine.playing -> { engine.pause(); _meta.update { it.copy(isPlaying = false) }; persistNow() }
-                else -> { engine.resume(); _meta.update { it.copy(isPlaying = true) } }
+    actual fun togglePlayPause() { scope.launch { toggle() } }
+
+    private suspend fun toggle() {
+        if (!wantsToPlay && Followed.comeBack != null && withContext(Dispatchers.Main) { Followed.comeBack?.invoke() } == true) return
+        when {
+            (engine.current == null || recovering) && _meta.value.isPlaying -> {
+                // Still loading (or about to move on from a song that wouldn't play): pause stops that,
+                // instead of starting the song loading all over again.
+                playRequest++
+                loading = false; recovering = false
+                engine.stop()
+                dropPrepared()
+                pendingStartMs = _progress.value.positionMs
+                _meta.update { it.copy(isPlaying = false, isBuffering = false) }
+                persistNow()
             }
+            engine.current == null -> {
+                // Restored from last time (or stopped): load it and start from where it was.
+                troubleInARow = 0
+                val song = _meta.value.currentSong ?: return
+                val at = pendingStartMs ?: _progress.value.positionMs
+                startSong(song, _meta.value.queue, autoFillQueue = _meta.value.queue.isEmpty(), startMs = at, recordPlay = false)
+            }
+            engine.playing -> { engine.pause(); _meta.update { it.copy(isPlaying = false) }; persistNow() }
+            else -> { engine.resume(); _meta.update { it.copy(isPlaying = true) } }
         }
     }
 
     actual fun togglePlayPauseIfPlaying() {
-        scope.launch { if (engine.playing) { engine.pause(); _meta.update { it.copy(isPlaying = false) }; persistNow() } }
+        scope.launch { if (_meta.value.isPlaying) toggle() }
     }
 
     actual fun seekTo(ms: Long) {
@@ -422,28 +454,59 @@ actual object PlayerController {
 
     actual fun heardAtMs(): Long? = if (engine.current != null) engine.positionMs else null
 
-    actual fun alignBy(ms: Long): Long? = if (engine.shift(ms)) kotlin.math.abs(ms).coerceAtMost(5_000) + 400 else null
+    actual fun alignBy(ms: Long): Long? = if (engine.shift(ms)) kotlin.math.abs(ms).coerceAtMost(5_000) + 250 else null
 
-    actual fun next() {
+    actual fun next() { scope.launch { noteEarlySkip(); moveOn() } }
+
+    actual fun cue(entry: Entry) {
         scope.launch {
-            noteEarlySkip()
-            troubleInARow = 0
-            val want = _meta.value.queue.firstOrNull()
-            userSkip = true
-            if (want != null && preparedFor == want.playId && engine.skipToNext()) return@launch // already loaded: instant
-            userSkip = false
-            advance(userInitiated = true)
+            if (hold(entry)) return@launch
+            val deck = engine.current
+            val song = _meta.value.currentSong ?: return@launch
+            if (deck == null || songOf(deck)?.playId != song.playId) {
+                // Restored from last time, and not loaded yet.
+                troubleInARow = 0
+                startSong(song, _meta.value.queue, autoFillQueue = false, startMs = pendingStartMs ?: _progress.value.positionMs, recordPlay = false, entry = entry)
+            } else comeIn(deck, song, entry)
         }
     }
 
-    private suspend fun advance(userInitiated: Boolean) {
+    private fun comeIn(deck: Deck, song: Song, entry: Entry) {
+        val plays = entry.plays()
+        val early = entry.startsIn(deck.decodedPositionMs)
+        val inHand = deck.bufferedSamples * 1000L / (SAMPLE_RATE * CHANNELS)
+        // (Within what's decoded: no loading, not even from the disk.)
+        if (!plays || early > 1_000 || -early > (inHand - 1_000).coerceAtLeast(0)) {
+            engine.replaceCurrent(newDeck(song, deck.source, deck.header, entry.atMs(0).coerceIn(0, (deck.durationMs - 500).coerceAtLeast(0))))
+        }
+        if (plays) engine.cue(entry.startsIn) else engine.pause()
+        _meta.update { it.copy(isPlaying = plays) }
+        persistSoon()
+    }
+
+    actual fun moveOn(entry: Entry?) {
+        scope.launch {
+            troubleInARow = 0
+            val want = _meta.value.queue.firstOrNull()
+            userSkip = true
+            if (want != null && preparedFor == want.playId && engine.skipToNext()) { // already loaded: instant
+                if (entry != null) cue(entry) // (once the change of song has been noted)
+                return@launch
+            }
+            userSkip = false
+            advance(userInitiated = true, entry)
+        }
+    }
+
+    private suspend fun advance(userInitiated: Boolean, entry: Entry? = null, wasPlayed: Boolean = true) {
         val s = _meta.value
         when {
-            s.repeatMode == RepeatMode.ONE && !userInitiated && s.currentSong != null ->
+            // (A song that wouldn't play isn't tried round and round.)
+            s.repeatMode == RepeatMode.ONE && !userInitiated && wasPlayed && s.currentSong != null ->
                 startSong(s.currentSong, s.queue, autoFillQueue = false, startMs = 0L)
             s.queue.isNotEmpty() -> {
                 val remaining = s.queue.drop(1)
-                startSong(s.queue.first(), remaining, autoFillQueue = remaining.isEmpty(), startMs = 0L)
+                startSong(s.queue.first(), remaining, autoFillQueue = remaining.isEmpty(), startMs = 0L, entry = entry, wasPlayed = wasPlayed)
             }
             s.repeatMode == RepeatMode.ALL && s.currentSong != null -> startSong(s.currentSong, emptyList(), autoFillQueue = true, startMs = 0L)
             else -> {
@@ -469,8 +532,18 @@ actual object PlayerController {
 
     actual fun toggleShuffle() = edit { it.copy(shuffle = !it.shuffle, queue = if (!it.shuffle) it.queue.shuffled() else it.queue) }
 
-    actual fun cycleRepeat() = edit {
-        it.copy(repeatMode = when (it.repeatMode) { RepeatMode.OFF -> RepeatMode.ALL; RepeatMode.ALL -> RepeatMode.ONE; RepeatMode.ONE -> RepeatMode.OFF })
+    actual fun cycleRepeat() = setRepeat(when (_meta.value.repeatMode) { RepeatMode.OFF -> RepeatMode.ALL; RepeatMode.ALL -> RepeatMode.ONE; RepeatMode.ONE -> RepeatMode.OFF })
+
+    actual fun setRepeat(mode: RepeatMode) {
+        if (_meta.value.repeatMode == mode) return
+        scope.launch {
+            _meta.update { m ->
+                val all = mode == RepeatMode.ALL
+                m.copy(repeatMode = mode, queue = if ((m.repeatMode == RepeatMode.ALL) != all) round.turned(all, m.currentSong, m.queue) else m.queue)
+            }
+            prepareNext()
+            persistSoon()
+        }
     }
 
     actual fun moveQueueItem(from: Int, to: Int) = edit { m ->

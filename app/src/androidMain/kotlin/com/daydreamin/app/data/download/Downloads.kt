@@ -84,6 +84,8 @@ actual object Downloads {
 
     /** Songs being looked up before their download can be queued — shown as queued straight away. */
     private val pending = ConcurrentHashMap<String, Song>()
+    /** What should be downloaded, as of now: a song taken off again while it's being looked up is left alone. */
+    @Volatile private var wantedNow: Set<String> = emptySet()
     private val ready = CompletableDeferred<Unit>()
     private var poller: Job? = null
     private val kick = MutableStateFlow(0)
@@ -226,6 +228,8 @@ actual object Downloads {
 
     private suspend fun reconcile(wanted: Map<String, Song>, wifiOnly: Boolean, onlySmart: Set<String>) {
         val m = manager(app)
+        wantedNow = wanted.keys.toSet()
+        if (pending.keys.retainAll(wantedNow)) refresh()
         val have = _items.value
         val unfinished = wanted.keys.filter { have[it]?.status != DownloadStatus.DONE }
         val justSmart = unfinished.isNotEmpty() && unfinished.all { it in onlySmart }
@@ -247,8 +251,8 @@ actual object Downloads {
             scope.launch {
                 gate.withPermit {
                     try {
-                        val request = requestFor(song)
-                        if (request != null) withContext(Dispatchers.Main) { m.addDownload(request) }
+                        val request = if (song.playId in wantedNow) requestFor(song) else null
+                        if (request != null) withContext(Dispatchers.Main) { if (song.playId in wantedNow) m.addDownload(request) }
                     } finally {
                         pending.remove(song.playId)
                     }

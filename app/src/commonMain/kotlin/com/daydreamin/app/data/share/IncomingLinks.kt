@@ -22,6 +22,7 @@ object IncomingLinks {
         if (link == SharedLink.App) return true
         AppGraph.appScope.launch {
             AppGraph.prefs.onboarded.first { it }
+            if (link is SharedLink.Room) { withContext(Dispatchers.Main) { com.daydreamin.app.ui.components.TogetherFlow.join(link.code) }; return@launch }
             Toaster.show("Opening the song…")
             val song = runCatching { find(link) }.onFailure { Log.w("Links", "couldn't open a link: ${it.message}") }.getOrNull()
             if (song == null) { Toaster.show("Couldn't find that song"); return@launch }
@@ -41,6 +42,6 @@ object IncomingLinks {
                 Song(id = link.id, title = link.title, artist = link.artist, cover = cover, coverXl = cover, videoId = link.id)
             } else YouTubeExtractorService.resolveVideoId(link.id).track?.toSong()
         is SharedLink.Search -> AppGraph.repository.smartSearch(link.query).getOrThrow().firstOrNull()
-        SharedLink.App -> null
+        SharedLink.App, is SharedLink.Room -> null
     }
 }

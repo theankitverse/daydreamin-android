@@ -91,6 +91,7 @@ object SongActions {
 
     /** Right after the current song. Nothing playing? Then "next" simply means now. */
     fun playNext(song: Song) {
+        if (com.daydreamin.app.data.together.ListenTogether.isGuest) { com.daydreamin.app.data.together.ListenTogether.suggest(song); return }
         val meta = PlayerController.meta.value
         val current = meta.currentSong
         if (current == null) { PlayerController.playSong(song); return }

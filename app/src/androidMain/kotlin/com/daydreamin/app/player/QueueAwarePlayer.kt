@@ -41,7 +41,9 @@ class QueueAwarePlayer(player: Player, private val library: AutoLibrary) : Forwa
     }
 
     override fun play() {
-        if (mediaItemCount > 0) super.play() else PlayerController.playOnceRestored()
+        if (mediaItemCount == 0) PlayerController.playOnceRestored()
+        // (From the notification or a headset, in a room: back in where the others are.)
+        else if (playWhenReady || Followed.comeBack?.invoke() != true) super.play()
     }
 
     override fun setMediaItems(mediaItems: MutableList<MediaItem>) {

@@ -1,9 +1,9 @@
 {
-  "versionCode": 26,
-  "versionName": "1.10.0",
+  "versionCode": 27,
+  "versionName": "1.11.0",
   "url": "https://github.com/theankitverse/daydreamin-android/releases/latest",
-  "notes": "Sign in with Google, play on all your devices at once, listen together with friends, and smart downloads.",
-  "apkUrl": "https://github.com/theankitverse/daydreamin-android/releases/download/v1.10.0/Daydreamin.apk",
-  "apkSize": 6458807,
-  "sha256": "7e69b1668bd1e804e89e123d00831071360a4a920b8a6de1a67b046f3a833f25"
+  "notes": "Listen together, rebuilt: friends hear the same song at the same moment, and it's one tap away on Home. Plus fixes.",
+  "apkUrl": "https://github.com/theankitverse/daydreamin-android/releases/download/v1.11.0/Daydreamin.apk",
+  "apkSize": 6503998,
+  "sha256": "da084fe9c554c372ba0fbb43fac9a147040a0008cf8c9a9b1abca6075793ea5c"
 }

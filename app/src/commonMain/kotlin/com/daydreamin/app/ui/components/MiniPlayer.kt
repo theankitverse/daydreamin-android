@@ -30,7 +30,10 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.runtime.remember
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.ui.input.pointer.pointerInput
@@ -149,6 +152,7 @@ fun MiniPlayer(
                     }
                 }
             }
+            RoomChip()
             MiniControl(
                 icon = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                 description = if (isPlaying) "Pause" else "Play",
@@ -171,6 +175,14 @@ fun MiniPlayer(
                 },
         )
     }
+}
+
+/** Who you're listening with, while you are; a tap opens the room. */
+@Composable
+private fun RoomChip() {
+    val room by com.daydreamin.app.data.together.ListenTogether.room.collectAsState()
+    val r = room ?: return
+    Box(Modifier.pressable(onClick = TogetherFlow::show).padding(horizontal = 4.dp, vertical = 8.dp).semantics { contentDescription = "Listening together, ${withWhom(r)}" }) { PeopleStack(r.people, 28.dp, most = 2) }
 }
 
 @Composable

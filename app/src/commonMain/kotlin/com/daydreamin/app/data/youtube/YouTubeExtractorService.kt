@@ -1,5 +1,6 @@
 package com.daydreamin.app.data.youtube
 
+import com.daydreamin.app.data.model.Song
 import com.daydreamin.app.platform.Log
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CoroutineScope
@@ -190,6 +191,10 @@ object YouTubeExtractorService {
         }
         throw lastError ?: IllegalStateException("No playable YouTube stream found for \"$artist - $title\".")
     }
+
+    /** The video [song] plays from, as far as that's known by now. */
+    fun knownVideoId(song: Song): String? = song.videoId?.takeIf { it.isNotBlank() && !isDead(it) }
+        ?: songKeyToVideoId[songKey(song.artist, song.title) + (if (song.duration > 0) "|${song.duration}" else "")]
 
     /** Uploads YouTube won't let anyone play without signing in, or has taken down: not asked for again this session. */
     private val dead = ConcurrentHashMap<String, Long>()
