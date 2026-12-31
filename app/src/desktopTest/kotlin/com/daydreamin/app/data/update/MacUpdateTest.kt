@@ -4,6 +4,7 @@ import org.junit.Assume
 import java.io.File
 import java.util.concurrent.TimeUnit
 import kotlin.test.AfterTest
+import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -11,6 +12,8 @@ import kotlin.test.assertTrue
 
 class MacUpdateTest {
     private val dir = java.nio.file.Files.createTempDirectory("mac update").toFile()
+    // (It's only ever used on a Mac, and paths are written another way on Windows.)
+    @BeforeTest fun onlyOnAMac() = Assume.assumeTrue("mac" in System.getProperty("os.name").lowercase())
     @AfterTest fun tearDown() { dir.deleteRecursively() }
 
     private fun app(at: File, version: String) = at.apply { mkdirs(); File(this, "version").writeText(version) }
@@ -33,7 +36,6 @@ class MacUpdateTest {
     }
 
     private fun swap(staged: File, target: File, reopen: Boolean): Pair<Int, String> {
-        Assume.assumeTrue(File("/bin/sh").exists())
         val running = ProcessBuilder("sleep", "1").start()
         val opened = File(dir, "opened"); val opener = File(dir, "opener").apply { writeText("#!/bin/sh\necho \"\$@\" > '${opened.path}'\n"); setExecutable(true) }
         val p = MacUpdate.replaceAfter(running.pid(), MacUpdate.Ready(staged, target, "2"), reopen, if (reopen) listOf("--data-dir", "a b") else emptyList(), opener.path)
