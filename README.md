@@ -82,6 +82,7 @@ These links always give you the newest version. After you install, the app keeps
 2. Open Daydreamin from Applications.
 3. The first time only: macOS says it can't check the app. Go to **System Settings → Privacy &
    Security**, scroll down and click **Open Anyway**.
+4. Later updates install themselves: click **Update** in the app, then **Restart**.
 
 **Windows**
 1. Run the downloaded **Daydreamin-windows-setup.exe**.

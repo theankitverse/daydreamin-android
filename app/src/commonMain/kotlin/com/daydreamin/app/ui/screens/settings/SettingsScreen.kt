@@ -708,6 +708,7 @@ internal fun UpdateRow() {
                 busy -> "…"
                 remote != null && install == com.daydreamin.app.data.update.InstallState.NeedsPermission -> "Continue"
                 remote != null && install is com.daydreamin.app.data.update.InstallState.Failed -> "Try again"
+                remote != null && install == com.daydreamin.app.data.update.InstallState.Ready -> "Restart"
                 remote != null -> "Update"
                 else -> "Check"
             },

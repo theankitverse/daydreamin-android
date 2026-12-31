@@ -116,6 +116,7 @@ fun UpdateBanner(modifier: Modifier = Modifier, backing: Color = Color.Transpare
                 Text(
                     when (install) {
                         InstallState.NeedsPermission -> "Continue"
+                        InstallState.Ready -> "Restart"
                         is InstallState.Failed -> "Try again"
                         else -> if (busy) "…" else "Update"
                     },
@@ -149,7 +150,8 @@ internal fun installLine(install: InstallState): String? = when (install) {
     is InstallState.Downloading -> install.fraction?.let { "Downloading… ${(it * 100).toInt()}%" } ?: "Downloading…"
     InstallState.Verifying -> "Checking the download…"
     InstallState.NeedsPermission -> "Allow Daydreamin to install updates (Install unknown apps), then come back."
-    InstallState.Installing -> if (com.daydreamin.app.platform.isDesktop) "Opening the installer…" else "Installing — confirm on the next screen."
+    InstallState.Ready -> "Ready. Restart now, or it's done when you next quit."
+    InstallState.Installing -> if (com.daydreamin.app.AppInfo.platformName == "macOS") "Getting it ready…" else if (com.daydreamin.app.platform.isDesktop) "Opening the installer…" else "Installing — confirm on the next screen."
     is InstallState.Failed -> install.message
 }
 

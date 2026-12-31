@@ -124,6 +124,11 @@ fun main(args: Array<String>) {
     // The system's media controls: Now Playing on macOS, MPRIS on Linux, media keys on Windows.
     com.daydreamin.app.system.SystemMedia.start()
     com.daydreamin.app.system.DesktopLinks.start(dataDir, args)
+    // --update-from <url> (for development): updates to what's listed there, without being asked.
+    val updateFrom = args.indexOf("--update-from").takeIf { it >= 0 }?.let { args.getOrNull(it + 1) }
+    if (updateFrom != null) { AppInfo.updateUrl = updateFrom; AppInfo.updateMirrors = emptyList() }
+    com.daydreamin.app.data.update.UpdateInstaller.args = args.toList().let { a -> if (updateFrom == null) a else a.indexOf("--update-from").let { i -> a.take(i) + a.drop(i + 2) } }
+    if (AppInfo.platformName == "macOS" && "--snapshot" !in args) AppGraph.appScope.launch(kotlinx.coroutines.Dispatchers.IO) { com.daydreamin.app.data.update.MacUpdate.run { running()?.let(::tidyUp) } }
     // A development run (no version) never offers updates.
     if (AppInfo.versionCode > 0) {
         com.daydreamin.app.data.update.UpdateChecker.start(AppGraph.prefs, AppGraph.appScope)
@@ -192,6 +197,14 @@ fun main(args: Array<String>) {
             com.daydreamin.app.player.PlayerController.disconnect()
             com.daydreamin.app.system.SystemMedia.stop()
             exitApplication()
+        }
+        com.daydreamin.app.data.update.UpdateInstaller.quit = quit
+        if (updateFrom != null) androidx.compose.runtime.LaunchedEffect(Unit) {
+            val installer = com.daydreamin.app.data.update.UpdateInstaller
+            val remote = com.daydreamin.app.data.update.UpdateChecker.state.first { it.status == com.daydreamin.app.data.update.UpdateStatus.AVAILABLE && it.remote != null }.remote!!
+            installer.start(remote, AppGraph.appScope)
+            installer.state.first { it == com.daydreamin.app.data.update.InstallState.Ready }
+            installer.start(remote, AppGraph.appScope)
         }
         val show = { closedToTray = false; ui.miniPlayer = false }
         androidx.compose.runtime.DisposableEffect(Unit) {

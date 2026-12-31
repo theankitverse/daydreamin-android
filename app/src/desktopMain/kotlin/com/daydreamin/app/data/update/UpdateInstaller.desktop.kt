@@ -22,8 +22,8 @@ private const val TAG = "UpdateInstaller"
 
 /**
  * Updating the desktop app: downloads this system's installer from the release, checks it's
- * exactly the file the release lists (size and SHA-256), and opens it — on a Mac the disk image
- * (drag Daydreamin into Applications), on Windows the installer (it updates in place, so the app
+ * exactly the file the release lists (size and SHA-256), and installs it — on a Mac by itself, in
+ * place of the old one ([MacUpdate]; if it can't, the disk image opens to drag it over), on Windows the installer (it updates in place, so the app
  * closes to let it), on Linux the package in the system's software installer.
  */
 actual object UpdateInstaller {
@@ -44,7 +44,13 @@ actual object UpdateInstaller {
     }
 
     actual fun start(remote: RemoteVersion, scope: CoroutineScope) {
+        ready?.takeIf { it.version == remote.versionName && it.staged.exists() }?.let {
+            if (_state.value == InstallState.Ready) restart() else _state.value = InstallState.Ready
+            return
+        }
         if (job?.isActive == true) return
+        ready = null
+        wanted = remote.versionName
         // Windows: the setup wizard (from 1.1); an older release only has the .msi.
         val download = downloadKey()?.let { key -> (if (key == "windows") remote.downloads["windows-setup"] else null) ?: remote.downloads[key] }
         if (download == null) { openReleasePage(remote); return }
@@ -53,7 +59,7 @@ actual object UpdateInstaller {
                 _state.value = InstallState.Downloading(0f)
                 val file = fetch(download)
                 _state.value = InstallState.Installing
-                opener(file)
+                withContext(Dispatchers.IO) { opener(file) }
             }.onFailure { e ->
                 Log.w(TAG, "update failed", e)
                 _state.value = InstallState.Failed(e.message?.replaceFirstChar { it.uppercase() }?.let { if (it.endsWith(")")) "$it. Try again in a moment." else it } ?: "The update couldn't be downloaded.")
@@ -63,7 +69,8 @@ actual object UpdateInstaller {
 
     private suspend fun fetch(download: DesktopDownload): File = withContext(Dispatchers.IO) {
         val name = download.url.substringAfterLast('/').substringBefore('?').ifBlank { "Daydreamin-update" }
-        val dir = File(System.getProperty("user.home"), "Downloads").takeIf { it.isDirectory } ?: File(System.getProperty("java.io.tmpdir"))
+        // (On a Mac nobody needs to see the disk image.)
+        val dir = File(System.getProperty("user.home"), "Downloads").takeIf { it.isDirectory && "mac" !in os } ?: File(System.getProperty("java.io.tmpdir"))
         val target = File(dir, name)
         val partial = File(dir, "$name.part")
         try {
@@ -109,10 +116,35 @@ actual object UpdateInstaller {
                 else ProcessBuilder("msiexec", "/i", file.absolutePath).start()
                 exitProcess(0)
             }
-            "mac" in os -> ProcessBuilder("open", file.absolutePath).start()
+            "mac" in os -> openOnMac(file)
             else -> runCatching { Desktop.getDesktop().open(file) }.getOrElse { ProcessBuilder("xdg-open", file.absolutePath).start() }
         }
     }
+
+    // ---- on a Mac
+
+    private var wanted = ""
+    @Volatile private var ready: MacUpdate.Ready? = null
+    @Volatile private var restarting = false
+    /** What's ready is put in place as the app closes, however it closes. */
+    private var waiting = false
+    /** Quits the app properly, as from its menu; set by the window. */
+    var quit: () -> Unit = { exitProcess(0) }
+    /** What the app was started with, for when it starts again (development). */
+    var args: List<String> = emptyList()
+
+    private fun openOnMac(image: File) {
+        val made = runCatching { MacUpdate.prepare(image, wanted, MacUpdate.running() ?: throw IOException("not an installed app")) }
+            .onFailure { Log.w(TAG, "can't install it from here, so the disk image opens", it) }.getOrNull()
+        if (made == null) { ProcessBuilder("open", image.absolutePath).start(); return }
+        image.delete()
+        if (!waiting) { waiting = true; Runtime.getRuntime().addShutdownHook(Thread { ready?.let { MacUpdate.replaceAfter(ProcessHandle.current().pid(), it, restarting, args) } }) }
+        ready = made
+        _state.value = InstallState.Ready
+        Log.i(TAG, "${made.version} is ready for ${made.target}")
+    }
+
+    private fun restart() { restarting = true; quit() }
 
     actual fun openReleasePage(remote: RemoteVersion) = openUrl(remote.url, "No browser found to open the release page")
     actual fun canInstallNow(): Boolean = true

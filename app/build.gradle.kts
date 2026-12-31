@@ -199,6 +199,14 @@ dependencies {
     androidTestImplementation("androidx.test.espresso:espresso-core:3.6.1")
 }
 
+// Built on my own Mac, the packaged app goes where Spotlight and Launchpad don't look (".noindex"), or they'd
+// list it as a second Daydreamin next to the installed one. (CI expects it in the usual place.)
+val packagesDir = if (System.getenv("CI") == null) layout.buildDirectory.dir("packages.noindex") else null
+if (packagesDir != null) {
+    val packagedApp = packagesDir.get().dir("main/app").asFile
+    tasks.matching { it.name == "packageDmg" }.configureEach { doLast { packagedApp.deleteRecursively() } }
+}
+
 compose.resources {
     packageOfResClass = "com.daydreamin.app.resources"
 }
@@ -216,6 +224,7 @@ compose.desktop {
         jvmArgs += listOf("-Ddaydreamin.version=$desktopVersion", "-Ddaydreamin.versionCode=$desktopVersionCode", "-Ddaydreamin.lastfmKey=$lastFmKey", "-Ddaydreamin.lastfmSecret=$lastFmSecret", "-Ddaydreamin.googleClient=$googleClient", "-Ddaydreamin.googleSecret=$googleSecret", "-Xmx512m")
 
         nativeDistributions {
+            packagesDir?.let { outputBaseDir.set(it) }
             targetFormats(
                 org.jetbrains.compose.desktop.application.dsl.TargetFormat.Dmg,
                 org.jetbrains.compose.desktop.application.dsl.TargetFormat.Msi,

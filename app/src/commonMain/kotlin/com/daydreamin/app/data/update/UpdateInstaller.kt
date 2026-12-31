@@ -11,6 +11,8 @@ sealed interface InstallState {
     /** Android needs "Install unknown apps" allowed for Daydreamin first; the settings page has been opened. */
     data object NeedsPermission : InstallState
     data object Installing : InstallState
+    /** Laid ready (on a Mac): it's put in place when the app restarts, or is next closed. */
+    data object Ready : InstallState
     data class Failed(val message: String) : InstallState
 }
 
@@ -18,7 +20,7 @@ sealed interface InstallState {
 expect object UpdateInstaller {
     val state: StateFlow<InstallState>
 
-    /** Starts (or continues, after a permission prompt) updating to [remote]. */
+    /** Starts (or continues, after a permission prompt) updating to [remote]; once it's [InstallState.Ready], restarts into it. */
     fun start(remote: RemoteVersion, scope: CoroutineScope)
 
     /** The fallback: the release page in the browser. */
