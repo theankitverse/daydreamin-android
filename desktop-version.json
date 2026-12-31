@@ -1,14 +1,14 @@
 {
-  "versionCode": 10500,
-  "versionName": "1.5.0",
-  "url": "https://github.com/theankitverse/daydreamin-android/releases/tag/desktop-v1.5.0",
-  "notes": "Sign in with Google, play on all your devices at once, listen together with friends, and smart downloads.",
+  "versionCode": 10600,
+  "versionName": "1.6.0",
+  "url": "https://github.com/theankitverse/daydreamin-android/releases/tag/desktop-v1.6.0",
+  "notes": "Listen together, rebuilt: friends hear the same song at the same moment, and it's one click away on Home. Plus fixes.",
   "downloads": {
-    "macos-arm64": {"url": "https://github.com/theankitverse/daydreamin-android/releases/download/desktop-v1.5.0/Daydreamin-1.5.0-macos-arm64.dmg", "size": 131488212, "sha256": "11c5ec1506f79475a3511e7454469ca90005786cbe55daffdb9ecc2335bf6f44"},
-    "macos-x64": {"url": "https://github.com/theankitverse/daydreamin-android/releases/download/desktop-v1.5.0/Daydreamin-1.5.0-macos-x64.dmg", "size": 132259611, "sha256": "b3c29079d90c138d197d4eda57af6ad939a1102276569dc0d4e6273b7bc5b3bc"},
-    "windows": {"url": "https://github.com/theankitverse/daydreamin-android/releases/download/desktop-v1.5.0/Daydreamin-1.5.0-windows.msi", "size": 124956087, "sha256": "927c589e68ca5c7b28c71cbf7a2fd126857256d4ed70b80b63cc799fe7df5e48"},
-    "windows-setup": {"url": "https://github.com/theankitverse/daydreamin-android/releases/download/desktop-v1.5.0/Daydreamin-1.5.0-windows-setup.exe", "size": 104922704, "sha256": "d2c7d136232d13a6ced1f0a9aad19960304a27474a199a4672ae1dfbd63076f1"},
-    "deb": {"url": "https://github.com/theankitverse/daydreamin-android/releases/download/desktop-v1.5.0/Daydreamin-1.5.0-linux-amd64.deb", "size": 113507514, "sha256": "0dd195f32917497975d34877648783f70c312a10369a69997a168457250eab57"},
-    "rpm": {"url": "https://github.com/theankitverse/daydreamin-android/releases/download/desktop-v1.5.0/Daydreamin-1.5.0-linux-x86_64.rpm", "size": 129522789, "sha256": "07f19304e3ef6b32aaec3d19f489475cef326433ff60d350d0cc0930d0badcdc"}
+    "macos-arm64": {"url": "https://github.com/theankitverse/daydreamin-android/releases/download/desktop-v1.6.0/Daydreamin-1.6.0-macos-arm64.dmg", "size": 131716926, "sha256": "3c6fb816cc3896f0684ec2441d4fed3ba2f748712ff84a6dfb8942adf5b3a95c"},
+    "macos-x64": {"url": "https://github.com/theankitverse/daydreamin-android/releases/download/desktop-v1.6.0/Daydreamin-1.6.0-macos-x64.dmg", "size": 132440946, "sha256": "b7ca2ab8c2bbf2f0eff4d4f6305247f80735a51673171acf58e26caadc28b7b5"},
+    "windows": {"url": "https://github.com/theankitverse/daydreamin-android/releases/download/desktop-v1.6.0/Daydreamin-1.6.0-windows.msi", "size": 125234616, "sha256": "9199a50031237b67c93ea43eb0d520ef7c2d01e83edc8f3509ef7a1761bb852b"},
+    "windows-setup": {"url": "https://github.com/theankitverse/daydreamin-android/releases/download/desktop-v1.6.0/Daydreamin-1.6.0-windows-setup.exe", "size": 105202621, "sha256": "13d6681b1f9b8d612b2f27e0fce81658102f559d6cbbe46653f5a62404600c68"},
+    "deb": {"url": "https://github.com/theankitverse/daydreamin-android/releases/download/desktop-v1.6.0/Daydreamin-1.6.0-linux-amd64.deb", "size": 113759592, "sha256": "9993a8a6374361e986da3e67d48387260c282a9a21e8773e59abbf0b0c8680aa"},
+    "rpm": {"url": "https://github.com/theankitverse/daydreamin-android/releases/download/desktop-v1.6.0/Daydreamin-1.6.0-linux-x86_64.rpm", "size": 129803118, "sha256": "97e226978fe1978972a40f1da66469d150bd5f459cc9e40ce2fb0f837c6d9159"}
   }
 }
